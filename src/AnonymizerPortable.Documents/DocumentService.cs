@@ -22,7 +22,8 @@ public sealed record SheetPreview(
     string Before,
     string After,
     IReadOnlyList<PreviewCell> Cells,
-    IReadOnlyList<string> Columns);
+    IReadOnlyList<string> Columns,
+    IReadOnlyList<string>? Notes = null);
 
 /// <summary>Фасад: выбирает обработчик по расширению, ищет сущности и пишет результат.</summary>
 public sealed class DocumentService
@@ -124,7 +125,8 @@ public sealed class DocumentService
             {
                 var result = AnonymizeFile(path, temp, settings);
                 var after = XlsxZipProcessor.ExtractSheets(result.OutputPath);
-                return BuildPreviews(before, after, maxChars);
+                var notes = XlsxZipProcessor.ReadSheetNotes(path);
+                return BuildPreviews(before, after, maxChars, notes);
             }
             finally
             {
@@ -324,7 +326,8 @@ public sealed class DocumentService
     private static IReadOnlyList<SheetPreview> BuildPreviews(
         IReadOnlyList<SheetContent> before,
         IReadOnlyList<SheetContent> after,
-        int maxChars)
+        int maxChars,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? notes = null)
     {
         var result = new List<SheetPreview>();
 
@@ -373,12 +376,15 @@ public sealed class DocumentService
                 .OrderBy(ColumnOrder)
                 .ToList();
 
+            IReadOnlyList<string>? sheetNotes = null;
+            notes?.TryGetValue(before[i].Name, out sheetNotes);
             result.Add(new SheetPreview(
                 before[i].Name,
                 Truncate(beforeText, maxChars),
                 Truncate(afterText, maxChars),
                 cells,
-                columns));
+                columns,
+                sheetNotes));
         }
 
         return result;

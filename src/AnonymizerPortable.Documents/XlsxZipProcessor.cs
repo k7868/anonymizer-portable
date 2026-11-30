@@ -122,6 +122,128 @@ public static class XlsxZipProcessor
     public static string ReadAllText(string path) =>
         string.Join("\n", Extract(path).Select(segment => segment.Text));
 
+    /// <summary>
+    /// Пометки к листам-дашбордам: сколько диаграмм и их заголовки.
+    /// Нужны, чтобы предпросмотр не выглядел «пустым» для листов с диаграммами.
+    /// </summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> ReadSheetNotes(string path)
+    {
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var stream = OpenSharedRead(path);
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            var sheetNames = ReadSheetNames(archive);
+
+            foreach (var entry in archive.Entries.Where(e => IsWorksheet(e.FullName)))
+            {
+                var name = sheetNames.TryGetValue(entry.FullName, out var sheetName) ? sheetName : entry.FullName;
+                var notes = new List<string>();
+                var drawings = ReadRelatedParts(archive, entry.FullName, "/drawing").ToList();
+                var chartTitles = new List<string>();
+
+                foreach (var drawing in drawings)
+                {
+                    foreach (var chart in ReadRelatedParts(archive, drawing, "/chart"))
+                    {
+                        chartTitles.Add(ReadChartTitle(archive, chart) ?? string.Empty);
+                    }
+                }
+
+                if (chartTitles.Count > 0)
+                {
+                    notes.Add($"Лист-дашборд: диаграмм — {chartTitles.Count}.");
+                    foreach (var title in chartTitles.Where(title => title.Length > 0).Take(6))
+                    {
+                        notes.Add($"Диаграмма: «{title}»");
+                    }
+                }
+                else if (drawings.Count > 0)
+                {
+                    notes.Add("Лист содержит графические объекты (дашборд).");
+                }
+
+                if (notes.Count > 0)
+                {
+                    result[name] = notes;
+                }
+            }
+        }
+        catch
+        {
+            // Пометки — вспомогательная информация; ошибки чтения не критичны.
+        }
+
+        return result;
+    }
+
+    private static IEnumerable<string> ReadRelatedParts(ZipArchive archive, string sourcePart, string typeSuffix)
+    {
+        var slash = sourcePart.LastIndexOf('/');
+        var relsPath = slash < 0
+            ? "_rels/" + sourcePart + ".rels"
+            : sourcePart[..slash] + "/_rels/" + sourcePart[(slash + 1)..] + ".rels";
+        var relsEntry = archive.GetEntry(relsPath);
+        if (relsEntry is null)
+        {
+            yield break;
+        }
+
+        XDocument rels;
+        try
+        {
+            rels = LoadXml(relsEntry);
+        }
+        catch
+        {
+            yield break;
+        }
+
+        foreach (var relationship in rels.Descendants(PackageRelNs + "Relationship"))
+        {
+            var type = (string?)relationship.Attribute("Type");
+            if (type is null || !type.EndsWith(typeSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var target = (string?)relationship.Attribute("Target");
+            if (!string.IsNullOrEmpty(target))
+            {
+                yield return NormalizePartPath(target);
+            }
+        }
+    }
+
+    private static string? ReadChartTitle(ZipArchive archive, string chartPart)
+    {
+        var entry = archive.GetEntry(chartPart);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var document = LoadXml(entry);
+            var title = document.Descendants().FirstOrDefault(element => element.Name.LocalName == "title");
+            if (title is null)
+            {
+                return null;
+            }
+
+            var text = string.Concat(title.Descendants()
+                .Where(element => element.Name.LocalName == "t"
+                    && element.Name.NamespaceName == "http://schemas.openxmlformats.org/drawingml/2006/main")
+                .Select(element => element.Value));
+            return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     // ------------------------------------------------------------ анонимизация
 
     public static XlsxAnonymizeResult Anonymize(

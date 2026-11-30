@@ -166,6 +166,7 @@ else
         {
             failures.Add("PREVIEW: не удалось получить листы");
         }
+
         else
         {
             if (!previews.Any(preview => !string.Equals(preview.Before, preview.After, StringComparison.Ordinal)))
@@ -177,6 +178,15 @@ else
             {
                 failures.Add("PREVIEW: организация осталась в результате");
             }
+        }
+
+        if (!previews.Any(preview => preview.Notes is { Count: > 0 }))
+        {
+            failures.Add("PREVIEW: нет пометок о диаграммах для листов-дашбордов");
+        }
+        else
+        {
+            Console.WriteLine("PREVIEW: пометки о диаграммах дашбордов есть");
         }
 
         foreach (var mode in new[] { AnonymizationMode.Mask, AnonymizationMode.Redact })
@@ -287,7 +297,7 @@ try
 
     // Выбор мышью передаётся как ExplicitCells: «Лист|F2».
     var explicitManual = new ManualSelection { OnlySelected = true, Force = true };
-    explicitManual.ExplicitCells.Add(ManualSelection.CellKey("F2"));
+    explicitManual.ExplicitCells.Add(ManualSelection.CellKey("Контакты", "F2"));
     var explicitPath = Path.Combine(workDirectory, "contacts.explicit.xlsx");
     service.AnonymizeFile(contactsPath, explicitPath, new AnonymizationSettings { Manual = explicitManual });
     var explicitValues = ReadXlsxValues(explicitPath);

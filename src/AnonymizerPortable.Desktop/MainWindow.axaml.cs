@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using AnonymizerPortable.Core;
 using AnonymizerPortable.Documents;
 using Avalonia;
@@ -8,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 
 namespace AnonymizerPortable.Desktop;
 
@@ -30,6 +32,8 @@ public partial class MainWindow : Window
     private static readonly IBrush CellBorder = new SolidColorBrush(Color.Parse("#1B2740"));
     private static readonly IBrush MutedForeground = new SolidColorBrush(Color.Parse("#8A96AD"));
 
+    private static readonly CultureInfo RussianCulture = new("ru-RU");
+
     private readonly DocumentService _service = new();
     private readonly ObservableCollection<string> _entityLines = new();
     private readonly ObservableCollection<string> _journalLines = new();
@@ -41,6 +45,9 @@ public partial class MainWindow : Window
     private string? _currentPath;
     private UpdateManifest? _pendingUpdate;
     private bool _updating;
+    private UserProfile _profile = new();
+    private DispatcherTimer? _clockTimer;
+    private DateTime _calendarMonth;
 
     public MainWindow()
     {
@@ -63,9 +70,16 @@ public partial class MainWindow : Window
         RestoreButton.Click += async (_, _) => await RestoreAsync();
         RefreshPreviewButton.Click += async (_, _) => await AnalyzeAsync(false);
         ClearSelectionButton.Click += (_, _) => ClearSelection();
+        EditNameButton.Click += async (_, _) => await EditNameAsync();
         UpdateButton.Click += async (_, _) => await UpdateButtonAsync();
-        SheetBox.SelectionChanged += (_, _) => RenderPreview();
-        Opened += async (_, _) => await AutoCheckUpdatesAsync();
+        SheetBox.SelectionChanged += (_, _) =>
+        {
+            RenderPreview();
+            UpdateSelectionText();
+        };
+        Opened += async (_, _) => await OnOpenedAsync();
+        PointerMoved += (_, e) => Particles.SetPointer(e.GetPosition(Particles));
+        PointerExited += (_, _) => Particles.SetPointer(null);
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -73,6 +87,12 @@ public partial class MainWindow : Window
                 ClearSelection();
             }
         };
+
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTimer.Tick += (_, _) => UpdateClock();
+        _clockTimer.Start();
+        UpdateClock();
+        BuildCalendar(DateTime.Today);
 
         VersionText.Text = $"v{UpdateService.CurrentVersion} · .NET 8 · Avalonia";
         AutoUpdateCheck.IsChecked = _updateSettings.AutoCheck;
@@ -91,6 +111,178 @@ public partial class MainWindow : Window
         DetectButton.IsEnabled = false;
         AnonymizeButton.IsEnabled = false;
         UpdateRulesText();
+    }
+
+    private async Task OnOpenedAsync()
+    {
+        UpdateClock();
+        BuildCalendar(DateTime.Today);
+        await InitializeProfileAsync();
+        await AutoCheckUpdatesAsync();
+    }
+
+    private async Task InitializeProfileAsync()
+    {
+        _profile = UserProfileStore.Load();
+        if (string.IsNullOrWhiteSpace(_profile.Name))
+        {
+            var name = await NameWindow.AskAsync(this, null);
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                _profile = new UserProfile { Name = name };
+                UserProfileStore.Save(_profile);
+            }
+        }
+
+        UpdateGreeting();
+    }
+
+    private async Task EditNameAsync()
+    {
+        var name = await NameWindow.AskAsync(this, _profile.Name);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        _profile.Name = name;
+        if (_profile.CreatedUtc == default)
+        {
+            _profile.CreatedUtc = DateTime.UtcNow;
+        }
+
+        UserProfileStore.Save(_profile);
+        UpdateGreeting();
+    }
+
+    private void UpdateGreeting()
+    {
+        if (GreetingText is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_profile.Name))
+        {
+            GreetingText.Text = string.Empty;
+            return;
+        }
+
+        var hour = DateTime.Now.Hour;
+        var greeting = hour switch
+        {
+            >= 5 and < 12 => "Доброе утро",
+            >= 12 and < 18 => "Добрый день",
+            >= 18 and < 23 => "Добрый вечер",
+            _ => "Доброй ночи"
+        };
+
+        GreetingText.Text = $"{greeting}, {_profile.Name}";
+    }
+
+    private void UpdateClock()
+    {
+        var now = DateTime.Now;
+        if (ClockText is not null)
+        {
+            ClockText.Text = now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        }
+
+        if (DateText is not null)
+        {
+            DateText.Text = now.ToString("dddd, d MMMM yyyy", RussianCulture);
+        }
+
+        if (_calendarMonth.Year != now.Year || _calendarMonth.Month != now.Month)
+        {
+            BuildCalendar(now);
+        }
+
+        UpdateGreeting();
+    }
+
+    private void BuildCalendar(DateTime month)
+    {
+        if (CalendarGrid is null)
+        {
+            return;
+        }
+
+        _calendarMonth = new DateTime(month.Year, month.Month, 1);
+        if (CalendarTitle is not null)
+        {
+            CalendarTitle.Text = _calendarMonth.ToString("MMMM yyyy", RussianCulture);
+        }
+
+        CalendarGrid.Children.Clear();
+        CalendarGrid.ColumnDefinitions.Clear();
+        CalendarGrid.RowDefinitions.Clear();
+        for (var i = 0; i < 7; i++)
+        {
+            CalendarGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        }
+
+        CalendarGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        CalendarGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+
+        var headers = new[] { "Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс" };
+        for (var i = 0; i < headers.Length; i++)
+        {
+            AddCalendarCell(headers[i], 0, i, isHeader: true, isToday: false);
+        }
+
+        // Понедельник — первый день недели.
+        var offset = ((int)_calendarMonth.DayOfWeek + 6) % 7;
+        var days = DateTime.DaysInMonth(_calendarMonth.Year, _calendarMonth.Month);
+        var row = 1;
+        var column = offset;
+        var today = DateTime.Today;
+
+        for (var day = 1; day <= days; day++)
+        {
+            if (column == 7)
+            {
+                column = 0;
+                row++;
+                CalendarGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            }
+
+            var date = new DateTime(_calendarMonth.Year, _calendarMonth.Month, day);
+            AddCalendarCell(day.ToString(CultureInfo.InvariantCulture), row, column,
+                isHeader: false, isToday: date == today);
+            column++;
+        }
+    }
+
+    private void AddCalendarCell(string text, int row, int column, bool isHeader, bool isToday)
+    {
+        var label = new TextBlock
+        {
+            Text = text,
+            FontSize = 10,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = isHeader
+                ? new SolidColorBrush(Color.Parse("#5C6A84"))
+                : isToday ? Brushes.White : new SolidColorBrush(Color.Parse("#B9C4D8"))
+        };
+
+        Control cell = label;
+        if (isToday)
+        {
+            cell = new Border
+            {
+                Background = new SolidColorBrush(Color.Parse("#4F7CFF")),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(0, 2),
+                Child = label
+            };
+        }
+
+        cell.Margin = new Thickness(1);
+        Grid.SetRow(cell, row);
+        Grid.SetColumn(cell, column);
+        CalendarGrid.Children.Add(cell);
     }
 
     private async Task AutoCheckUpdatesAsync()
@@ -451,6 +643,17 @@ public partial class MainWindow : Window
         }
 
         var preview = _previews[index];
+        if (preview.Notes is { Count: > 0 })
+        {
+            PreviewNoteText.Text = string.Join("\n", preview.Notes);
+            PreviewNoteText.IsVisible = true;
+        }
+        else
+        {
+            PreviewNoteText.Text = string.Empty;
+            PreviewNoteText.IsVisible = false;
+        }
+
         if (preview.Cells.Count == 0)
         {
             return;
@@ -517,7 +720,7 @@ public partial class MainWindow : Window
                 }
 
                 var address = columns[i] + row;
-                var selected = _selectedCells.Contains(ManualSelection.CellKey(address));
+                var selected = _selectedCells.Contains(ManualSelection.CellKey(sheetName, address));
                 AddPreviewCell(gridRow, i + 1, text, isHeader: false, isChanged: changed,
                     sheetName: sheetName, address: address, isSelected: selected);
             }
@@ -599,7 +802,7 @@ public partial class MainWindow : Window
 
     private void OnCellPointerPressed(PointerPressedEventArgs e, string sheetName, string address)
     {
-        var key = ManualSelection.CellKey(address);
+        var key = ManualSelection.CellKey(sheetName, address);
         var column = new string(address.Where(char.IsLetter).ToArray());
         var rowText = new string(address.Where(char.IsDigit).ToArray());
         if (column.Length == 0 || !int.TryParse(rowText, out var row))
@@ -608,7 +811,9 @@ public partial class MainWindow : Window
         }
 
         var modifiers = e.KeyModifiers;
-        if (modifiers.HasFlag(KeyModifiers.Shift) && _anchorCell is { } anchor)
+        if (modifiers.HasFlag(KeyModifiers.Shift)
+            && _anchorCell is { } anchor
+            && string.Equals(anchor.Sheet, sheetName, StringComparison.OrdinalIgnoreCase))
         {
             var fromColumn = ColumnIndex(anchor.Column);
             var toColumn = ColumnIndex(column);
@@ -623,7 +828,7 @@ public partial class MainWindow : Window
                     var name = ColumnName(c);
                     for (var r = minRow; r <= maxRow; r++)
                     {
-                        _selectedCells.Add(ManualSelection.CellKey(name + r));
+                        _selectedCells.Add(ManualSelection.CellKey(sheetName, name + r));
                     }
                 }
             }
@@ -639,13 +844,21 @@ public partial class MainWindow : Window
         }
         else
         {
-            if (_selectedCells.Count == 1 && _selectedCells.Contains(key))
+            // Обычный клик меняет выделение только текущего листа.
+            var sheetKeys = _selectedCells
+                .Where(item => item.StartsWith(sheetName + "|", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (sheetKeys.Count == 1 && sheetKeys[0].Equals(key, StringComparison.OrdinalIgnoreCase))
             {
-                _selectedCells.Clear();
+                _selectedCells.Remove(key);
             }
             else
             {
-                _selectedCells.Clear();
+                foreach (var item in sheetKeys)
+                {
+                    _selectedCells.Remove(item);
+                }
+
                 _selectedCells.Add(key);
             }
 
@@ -659,12 +872,32 @@ public partial class MainWindow : Window
 
     private void ClearSelection()
     {
-        if (_selectedCells.Count == 0)
+        var sheetName = CurrentSheetName();
+        if (!string.IsNullOrEmpty(sheetName))
         {
-            return;
+            var keys = _selectedCells
+                .Where(item => item.StartsWith(sheetName + "|", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (keys.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var key in keys)
+            {
+                _selectedCells.Remove(key);
+            }
+        }
+        else
+        {
+            if (_selectedCells.Count == 0)
+            {
+                return;
+            }
+
+            _selectedCells.Clear();
         }
 
-        _selectedCells.Clear();
         _anchorCell = null;
         UpdateSelectionText();
         RenderPreview();
@@ -677,9 +910,21 @@ public partial class MainWindow : Window
             return;
         }
 
+        var sheetName = CurrentSheetName();
+        var sheetCount = string.IsNullOrEmpty(sheetName)
+            ? 0
+            : _selectedCells.Count(item =>
+                item.StartsWith(sheetName + "|", StringComparison.OrdinalIgnoreCase));
+
         SelectionText.Text = _selectedCells.Count == 0
-            ? "Выбрано ячеек: 0. Выбор мышью действует на всех листах книги."
-            : $"Выбрано ячеек: {_selectedCells.Count:N0} (адреса действуют на всех листах). Они будут обезличены принудительно.";
+            ? "Выбрано ячеек: 0. У каждого листа своё выделение, оно сохраняется при переключении."
+            : $"На этом листе выбрано: {sheetCount:N0}; всего по книге: {_selectedCells.Count:N0}.";
+    }
+
+    private string? CurrentSheetName()
+    {
+        var index = SheetBox.SelectedIndex;
+        return index >= 0 && index < _previews.Count ? _previews[index].Name : null;
     }
 
     private static int ColumnIndex(string letters)
