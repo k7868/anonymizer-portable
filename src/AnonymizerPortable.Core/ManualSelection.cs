@@ -179,21 +179,40 @@ public sealed class ManualSelection
 {
     public List<ManualRange> Ranges { get; set; } = new();
 
+    /// <summary>
+    /// Ячейки, выбранные мышью в предпросмотре. Ключи вида «Лист|B5».
+    /// </summary>
+    public HashSet<string> ExplicitCells { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Обрабатывать только выбранные области, остальное оставить как есть.</summary>
     public bool OnlySelected { get; set; }
 
     /// <summary>Обезличивать значения в выбранных ячейках принудительно, даже если шаблоны ничего не нашли.</summary>
     public bool Force { get; set; } = true;
 
-    public bool IsEmpty => Ranges.Count == 0 || Ranges.All(range => range.IsEmpty);
+    public bool IsEmpty =>
+        ExplicitCells.Count == 0 && (Ranges.Count == 0 || Ranges.All(range => range.IsEmpty));
 
-    public bool Matches(string sheetName, string column, int row) =>
-        Ranges.Any(range => !range.IsEmpty && range.Matches(sheetName, column, row));
+    public static string CellKey(string sheetName, string address) => $"{sheetName}|{address}";
+
+    public bool IsExplicitlySelected(string sheetName, string column, int row) =>
+        ExplicitCells.Contains(CellKey(sheetName, column + row));
+
+    public bool Matches(string sheetName, string column, int row)
+    {
+        if (IsExplicitlySelected(sheetName, column, row))
+        {
+            return true;
+        }
+
+        return Ranges.Any(range => !range.IsEmpty && range.Matches(sheetName, column, row));
+    }
 
     public ManualSelection Clone() => new()
     {
         OnlySelected = OnlySelected,
         Force = Force,
+        ExplicitCells = new HashSet<string>(ExplicitCells, StringComparer.OrdinalIgnoreCase),
         Ranges = Ranges.Select(range => new ManualRange
         {
             Sheet = range.Sheet,

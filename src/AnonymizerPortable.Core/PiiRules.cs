@@ -189,6 +189,27 @@ public static class PiiRules
             && day <= DateTime.DaysInMonth(year, month);
     }
 
+    /// <summary>
+    /// Мягкая проверка «это похоже на дату» для ячеек с текстом и для колонок,
+    /// подписанных как «Дата». Понимает dd.MM.yyyy, dd.MM.yy, ISO, время и «г.».
+    /// </summary>
+    public static bool IsDateText(string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        var value = candidate.Trim();
+        if (IsValidTextDate(value))
+        {
+            return true;
+        }
+
+        var match = Regex.Match(value, @"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}");
+        return match.Success && IsValidDate(match.Value);
+    }
+
     private static readonly Dictionary<string, int> MonthNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["января"] = 1, ["февраля"] = 2, ["марта"] = 3, ["апреля"] = 4,

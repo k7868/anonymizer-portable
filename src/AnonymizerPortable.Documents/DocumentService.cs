@@ -10,7 +10,8 @@ public sealed record AnonymizationResult(
     IReadOnlyDictionary<string, string> Replacements,
     IReadOnlyDictionary<string, List<string>> Variants,
     int DateShiftDays = 0,
-    IReadOnlyCollection<string>? ShiftedDates = null);
+    IReadOnlyCollection<string>? ShiftedDates = null,
+    string? SessionId = null);
 
 /// <summary>Ячейка предпросмотра «до и после».</summary>
 public sealed record PreviewCell(string Address, int Row, string Column, string Before, string After, bool Changed);
@@ -169,7 +170,8 @@ public sealed class DocumentService
         string sourcePath,
         string outputPath,
         AnonymizationSettings settings,
-        IReadOnlyDictionary<string, string>? existingMapping = null)
+        IReadOnlyDictionary<string, string>? existingMapping = null,
+        bool rememberOriginal = false)
     {
         var handler = Resolve(sourcePath);
         var linker = new EntityLinker(settings.Mode, settings.KeepConsistency, existingMapping);
@@ -208,6 +210,36 @@ public sealed class DocumentService
             },
             settings);
 
+        var map = new RestoreMap
+        {
+            SourcePath = sourcePath,
+            Mode = settings.Mode,
+            Replacements = new Dictionary<string, string>(linker.Replacements, StringComparer.Ordinal),
+            Variants = linker.Variants.ToDictionary(
+                pair => pair.Key,
+                pair => new List<string>(pair.Value),
+                StringComparer.Ordinal),
+            DateShiftDays = writeResult.DateShiftDays,
+            ShiftedDates = new HashSet<string>(
+                writeResult.ShiftedDates ?? Array.Empty<string>(),
+                StringComparer.Ordinal)
+        };
+
+        string? sessionId = null;
+        if (rememberOriginal && handler is XlsxDocumentHandler)
+        {
+            try
+            {
+                sessionId = SessionStore.Create(map, sourcePath, writeResult.OutputPath);
+                XlsxZipProcessor.WriteSessionMarker(writeResult.OutputPath, sessionId);
+            }
+            catch
+            {
+                // Маркер — удобство; без него останется карта замен рядом с файлом.
+                sessionId = null;
+            }
+        }
+
         return new AnonymizationResult(
             sourcePath,
             writeResult.OutputPath,
@@ -216,7 +248,8 @@ public sealed class DocumentService
             linker.Replacements,
             linker.Variants,
             writeResult.DateShiftDays,
-            writeResult.ShiftedDates);
+            writeResult.ShiftedDates,
+            sessionId);
     }
 
     /// <summary>Сохраняет карту замен рядом с результатом.</summary>
@@ -238,14 +271,51 @@ public sealed class DocumentService
         return map;
     }
 
+    /// <summary>
+    /// Ищет карту замен для файла: сначала по скрытому маркеру сессии внутри книги,
+    /// затем — по файлу <c>*.anonmap.json</c> рядом. <paramref name="source"/> описывает,
+    /// откуда взята карта (для журнала и сообщений).
+    /// </summary>
+    public RestoreMap? FindRestoreMap(string path, out string source)
+    {
+        source = string.Empty;
+
+        if (Resolve(path) is XlsxDocumentHandler)
+        {
+            var sessionId = XlsxZipProcessor.ReadSessionMarker(path);
+            if (sessionId is not null)
+            {
+                var sessionMap = SessionStore.TryLoadMap(sessionId);
+                if (sessionMap is not null)
+                {
+                    source = "сессия " + sessionId;
+                    return sessionMap;
+                }
+            }
+        }
+
+        var near = RestoreMap.FindNear(path);
+        if (near is not null)
+        {
+            source = near;
+            return RestoreMap.Load(near);
+        }
+
+        return null;
+    }
+
     /// <summary>Восстанавливает исходные значения в изменённой копии документа.</summary>
-    public string RestoreFile(string sourcePath, string outputPath, RestoreMap map)
+    public string RestoreFile(string sourcePath, string outputPath, RestoreMap? map = null)
     {
         if (Resolve(sourcePath) is not XlsxDocumentHandler)
         {
             throw new NotSupportedException(
                 "Обратное восстановление поддерживается для XLSX/XLSM. Для остальных форматов используйте исходный файл.");
         }
+
+        map ??= FindRestoreMap(sourcePath, out _)
+            ?? throw new InvalidOperationException(
+                "Не найдена карта замен: в книге нет маркера сессии, рядом нет *.anonmap.json.");
 
         XlsxZipProcessor.Restore(sourcePath, outputPath, map);
         return outputPath;

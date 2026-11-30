@@ -99,8 +99,9 @@ static void PrintHelp()
     Console.WriteLine("  anonymizer update download <manifest-url> [выход]");
     Console.WriteLine("  anonymizer update apply <manifest-url> <целевой.exe>");
     Console.WriteLine();
-    Console.WriteLine("Рядом с результатом сохраняется карта замен *.anonmap.json — по ней");
-    Console.WriteLine("команда restore вернёт исходные значения даже после правок таблицы.");
+    Console.WriteLine("Исходник и карта замен сохраняются в локальной сессии, а в книгу пишется");
+    Console.WriteLine("скрытый маркер. Команда restore вернёт исходные значения автоматически,");
+    Console.WriteLine("даже после добавления листов и изменения строк и столбцов.");
     Console.WriteLine();
     Console.WriteLine("Форматы: txt, md, csv, tsv, json, xml, html, docx, xlsx, xlsm, xls, xlsb, ods, pdf.");
 }
@@ -214,13 +215,17 @@ static int Anonymize(DocumentService service, string[] args)
         settings.Manual = manual;
     }
 
-    var result = service.AnonymizeFile(input, output, settings);
+    var result = service.AnonymizeFile(input, output, settings, rememberOriginal: true);
 
     Console.WriteLine($"Готово: {result.OutputPath}");
     Console.WriteLine($"Уникальных замен: {result.Mapping.Count}");
 
-    var map = DocumentService.SaveRestoreMap(result);
+    DocumentService.SaveRestoreMap(result);
     Console.WriteLine($"Карта замен: {RestoreMap.PathFor(result.OutputPath)}");
+    if (result.SessionId is not null)
+    {
+        Console.WriteLine($"Сессия: {result.SessionId} (восстановление без выбора карты)");
+    }
 
     if (projectPath is not null)
     {
@@ -236,22 +241,45 @@ static int Anonymize(DocumentService service, string[] args)
 static int Restore(DocumentService service, string[] args)
 {
     var input = args[1];
-    var mapPath = args.Length >= 3 && !args[2].StartsWith("--", StringComparison.Ordinal)
-        ? args[2]
-        : RestoreMap.FindNear(input);
-    if (mapPath is null)
+    string? mapPath = null;
+    string? output = null;
+
+    for (var i = 2; i < args.Length; i++)
     {
-        Console.Error.WriteLine("Карта замен не найдена. Укажите её явно: anonymizer restore <файл> <карта.json> [выход]");
+        if (args[i].EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            mapPath = args[i];
+        }
+        else
+        {
+            output = args[i];
+        }
+    }
+
+    RestoreMap? map;
+    if (mapPath is not null)
+    {
+        map = RestoreMap.Load(mapPath);
+    }
+    else
+    {
+        map = service.FindRestoreMap(input, out var source);
+        if (map is not null)
+        {
+            Console.WriteLine($"Карта найдена: {source}");
+        }
+    }
+
+    if (map is null)
+    {
+        Console.Error.WriteLine("Карта замен не найдена: в книге нет маркера сессии, рядом нет *.anonmap.json.");
         return 2;
     }
 
-    var output = args.Length >= 4 && !args[3].StartsWith("--", StringComparison.Ordinal)
-        ? args[3]
-        : Path.Combine(
-            Path.GetDirectoryName(Path.GetFullPath(input)) ?? ".",
-            Path.GetFileNameWithoutExtension(input) + ".restored" + Path.GetExtension(input));
+    output ??= Path.Combine(
+        Path.GetDirectoryName(Path.GetFullPath(input)) ?? ".",
+        Path.GetFileNameWithoutExtension(input) + ".restored" + Path.GetExtension(input));
 
-    var map = RestoreMap.Load(mapPath);
     service.RestoreFile(input, output, map);
     Console.WriteLine($"Восстановлено: {output}");
     Console.WriteLine($"Замен в карте: {map.Replacements.Count}");

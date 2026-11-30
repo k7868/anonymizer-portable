@@ -182,7 +182,7 @@
                 </Button.Background>
               </Button>
               <TextBlock x:Name="MapText" Classes="muted" TextWrapping="Wrap"
-                         Text="Карта замен сохраняется рядом с результатом (*.anonmap.json) — по ней можно вернуть исходные значения."/>
+                         Text="Исходник и карта замен сохраняются в локальной сессии. Верните изменённый файл — данные восстановятся автоматически, без выбора референса."/>
             </StackPanel>
           </Border>
 
@@ -253,8 +253,8 @@
             <Grid ColumnDefinitions="*,Auto,Auto">
               <StackPanel>
                 <TextBlock Classes="cardTitle" Text="Предпросмотр «до и после»"/>
-                <TextBlock Classes="muted" Margin="0,4,0,0"
-                           Text="Жёлтым выделены изменённые ячейки. Ниже — ручной выбор того, что нужно обезличить дополнительно."/>
+                <TextBlock Classes="muted" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Text="Жёлтая ячейка — значение будет заменено. Клик — выбрать ячейку, Shift+клик — диапазон, Ctrl+клик — добавить или убрать. Повторный клик — снять выделение."/>
               </StackPanel>
               <ComboBox x:Name="SheetBox" Grid.Column="1" Width="220" VerticalAlignment="Center" Margin="8,0"/>
               <Button x:Name="RefreshPreviewButton" Grid.Column="2" Classes="ghost" Content="Обновить"/>
@@ -262,28 +262,37 @@
 
             <Border Background="#0A1220" BorderBrush="#1B2740" BorderThickness="1" CornerRadius="12" Padding="12">
               <StackPanel Spacing="8">
-                <TextBlock Classes="cardTitle" Text="Ручной выбор области"/>
-                <Grid ColumnDefinitions="*,*,*" >
-                  <StackPanel Margin="0,0,8,0" Spacing="4">
-                    <TextBlock Classes="muted" Text="Столбцы (A,C,D:H)"/>
-                    <TextBox x:Name="ColumnsBox" Watermark="например, A,C,D:H"/>
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="cardTitle" Text="Что обезличивать"/>
+                    <ComboBox x:Name="ScopeBox" SelectedIndex="0" HorizontalAlignment="Stretch">
+                      <ComboBoxItem Content="Автоматически по всей книге + выбранные ячейки"/>
+                      <ComboBoxItem Content="Только выбранные ячейки"/>
+                    </ComboBox>
                   </StackPanel>
-                  <StackPanel Grid.Column="1" Margin="4,0" Spacing="4">
-                    <TextBlock Classes="muted" Text="Строки (2,5,10:20)"/>
-                    <TextBox x:Name="RowsBox" Watermark="например, 2,5,10:20"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="2" Margin="8,0,0,0" Spacing="4">
-                    <TextBlock Classes="muted" Text="Ячейки (B5,C7:D9)"/>
-                    <TextBox x:Name="CellsBox" Watermark="например, B5,C7:D9"/>
-                  </StackPanel>
+                  <Button x:Name="ClearSelectionButton" Grid.Column="1" Classes="ghost"
+                          Content="Снять выделение" VerticalAlignment="Bottom" Margin="12,0,0,0"/>
                 </Grid>
-                <WrapPanel>
-                  <CheckBox x:Name="OnlySelectedCheck" Content="Обрабатывать только выбранные области"/>
-                  <CheckBox x:Name="ForceCheck" Content="Заменять принудительно" IsChecked="True"/>
-                  <Button x:Name="ApplyManualButton" Classes="ghost" Content="Применить к предпросмотру" Margin="0,4,0,4"/>
-                </WrapPanel>
+                <TextBlock x:Name="SelectionText" Classes="muted" TextWrapping="Wrap"
+                           Text="Выбрано ячеек: 0. Выбранные ячейки обезличиваются принудительно, даже если шаблоны их не нашли."/>
+                <Expander Header="Дополнительно: диапазоны столбцов, строк и ячеек">
+                  <Grid ColumnDefinitions="*,*,*" Margin="0,8,0,0">
+                    <StackPanel Margin="0,0,8,0" Spacing="4">
+                      <TextBlock Classes="muted" Text="Столбцы (A,C,D:H)"/>
+                      <TextBox x:Name="ColumnsBox" Watermark="например, A,C,D:H"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="4,0" Spacing="4">
+                      <TextBlock Classes="muted" Text="Строки (2,5,10:20)"/>
+                      <TextBox x:Name="RowsBox" Watermark="например, 2,5,10:20"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="8,0,0,0" Spacing="4">
+                      <TextBlock Classes="muted" Text="Ячейки (B5,C7:D9)"/>
+                      <TextBox x:Name="CellsBox" Watermark="например, B5,C7:D9"/>
+                    </StackPanel>
+                  </Grid>
+                </Expander>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="Пустые поля — автоматический режим. Можно указать лист: «Лист1!A:C» в поле «Ячейки» не поддерживается, выберите лист выше."/>
+                           Text="Режим «только выбранные» оставляет остальную книгу без изменений. Диапазоны нужны для точной настройки."/>
               </StackPanel>
             </Border>
 

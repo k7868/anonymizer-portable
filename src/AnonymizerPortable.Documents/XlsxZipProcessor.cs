@@ -70,6 +70,7 @@ public static class XlsxZipProcessor
         {
             var document = LoadXml(entry);
             var name = sheetNames.TryGetValue(entry.FullName, out var sheetName) ? sheetName : entry.FullName;
+            var hints = BuildHeaderHints(document, shared);
             var segments = new List<TextSegment>();
             var cells = new List<SheetCell>();
 
@@ -81,13 +82,20 @@ public static class XlsxZipProcessor
                 }
 
                 var address = cell.Attribute("r")?.Value ?? string.Empty;
+                var column = ColumnLetters(address);
                 var text = GetCellText(cell, shared);
-                if (text is null && TryGetDate(cell, styles, out var serial))
+                if (text is null)
                 {
-                    text = DateTime.FromOADate(serial).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
-                }
+                    var numericRaw = GetNumericText(cell);
+                    var hintIsDate = hints.TryGetValue(column, out var hint) && hint.Type == EntityType.Date;
+                    if (TryGetDate(cell, styles, out var serial)
+                        || (hintIsDate && numericRaw is not null && TryParsePlausibleSerial(numericRaw, out serial)))
+                    {
+                        text = DateTime.FromOADate(serial).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+                    }
 
-                text ??= GetNumericText(cell);
+                    text ??= numericRaw;
+                }
                 if (string.IsNullOrWhiteSpace(text))
                 {
                     continue;
@@ -247,7 +255,7 @@ public static class XlsxZipProcessor
             {
                 replacement = manualOnly
                     ? null
-                    : TransformChart(entry, forcedValues, transform);
+                    : TransformChart(entry, forcedValues, transform, shiftDays, shiftedDates);
             }
 
             WriteEntry(target, entry, replacement);
@@ -406,7 +414,12 @@ public static class XlsxZipProcessor
                 continue;
             }
 
-            var isDateCell = numeric is not null && TryGetDate(cell, styles, out _);
+            var hintIsDate = hints.TryGetValue(column, out var dateHint)
+                && dateHint.Type == EntityType.Date
+                && row > dateHint.HeaderRow;
+            var isDateCell = numeric is not null
+                && (TryGetDate(cell, styles, out _)
+                    || (hintIsDate && TryParsePlausibleSerial(numeric, out _)));
             var manualMatch = manual is not null
                 && !manual.IsEmpty
                 && manual.Matches(sheetName, column, row);
@@ -578,12 +591,16 @@ public static class XlsxZipProcessor
             var changed = false;
             foreach (var field in document.Descendants(Ns + "cacheField"))
             {
-                var isDate = IsDateFormat((int?)field.Attribute("numFmtId") ?? 0, styles.CustomFormats);
                 var sharedItems = field.Element(Ns + "sharedItems");
                 if (sharedItems is null)
                 {
                     continue;
                 }
+
+                // Поле сводной считается датой, если у него дата-формат или
+                // в sharedItems есть элементы <d> (ISO-даты).
+                var isDate = IsDateFormat((int?)field.Attribute("numFmtId") ?? 0, styles.CustomFormats)
+                    || sharedItems.Elements(Ns + "d").Any();
 
                 foreach (var stringItem in sharedItems.Elements(Ns + "s"))
                 {
@@ -656,7 +673,10 @@ public static class XlsxZipProcessor
         var definitionDocument = LoadXml(definition);
         foreach (var field in definitionDocument.Descendants(Ns + "cacheField"))
         {
-            dateFields.Add(IsDateFormat((int?)field.Attribute("numFmtId") ?? 0, styles.CustomFormats));
+            var sharedItems = field.Element(Ns + "sharedItems");
+            var hasIsoDates = sharedItems is not null && sharedItems.Elements(Ns + "d").Any();
+            dateFields.Add(hasIsoDates
+                || IsDateFormat((int?)field.Attribute("numFmtId") ?? 0, styles.CustomFormats));
         }
 
         if (!dateFields.Any(flag => flag))
@@ -778,7 +798,9 @@ public static class XlsxZipProcessor
     private static byte[]? TransformChart(
         ZipArchiveEntry entry,
         IReadOnlyDictionary<string, string> forcedValues,
-        Func<string, string> transform) =>
+        Func<string, string> transform,
+        int shiftDays,
+        HashSet<string> shiftedDates) =>
         TransformXml(entry, document =>
         {
             var changed = false;
@@ -817,6 +839,31 @@ public static class XlsxZipProcessor
                 {
                     text.Value = replaced;
                     changed = true;
+                }
+            }
+
+            // Числовые даты в кэше диаграмм (numCache) сдвигаем как даты Excel.
+            if (shiftDays != 0)
+            {
+                foreach (var numCache in document.Descendants().Where(e => e.Name.LocalName == "numCache"))
+                {
+                    var formatCode = numCache.Elements().FirstOrDefault(e => e.Name.LocalName == "formatCode")?.Value;
+                    if (string.IsNullOrEmpty(formatCode) || !LooksLikeDateFormat(formatCode))
+                    {
+                        continue;
+                    }
+
+                    foreach (var value in numCache.Descendants().Where(e =>
+                                 e.Name.LocalName == "v"
+                                 && e.Parent?.Name.LocalName == "pt"))
+                    {
+                        if (TryShiftSerial(value.Value, shiftDays, out var shifted))
+                        {
+                            value.Value = shifted;
+                            shiftedDates.Add(shifted);
+                            changed = true;
+                        }
+                    }
                 }
             }
 
@@ -878,7 +925,7 @@ public static class XlsxZipProcessor
             }
             else if (IsChart(entry.FullName))
             {
-                replacement = RestoreChart(entry, exact, patterns);
+                replacement = RestoreChart(entry, exact, patterns, map);
             }
 
             WriteEntry(target, entry, replacement);
@@ -996,8 +1043,10 @@ public static class XlsxZipProcessor
                     changed = true;
                 }
             }
-            else if (TryGetDate(cell, styles, out _))
+            else
             {
+                // Числовые даты (в том числе в колонках «Дата» без дата-формата)
+                // узнаём по списку сдвинутых значений, а не только по стилю ячейки.
                 var valueElement = cell.Element(Ns + "v");
                 var raw = valueElement?.Value;
                 if (string.IsNullOrEmpty(raw))
@@ -1254,7 +1303,8 @@ public static class XlsxZipProcessor
     private static byte[]? RestoreChart(
         ZipArchiveEntry entry,
         IReadOnlyList<(string Replacement, List<string> Variants)> exact,
-        IReadOnlyList<(Regex Pattern, List<string> Variants)> patterns) =>
+        IReadOnlyList<(Regex Pattern, List<string> Variants)> patterns,
+        RestoreMap map) =>
         TransformXml(entry, document =>
         {
             var changed = false;
@@ -1293,6 +1343,31 @@ public static class XlsxZipProcessor
                 {
                     text.Value = restored;
                     changed = true;
+                }
+            }
+
+            // Возвращаем сдвинутые числовые даты в кэше диаграмм.
+            if (map.DateShiftDays != 0)
+            {
+                foreach (var numCache in document.Descendants().Where(e => e.Name.LocalName == "numCache"))
+                {
+                    var formatCode = numCache.Elements().FirstOrDefault(e => e.Name.LocalName == "formatCode")?.Value;
+                    if (string.IsNullOrEmpty(formatCode) || !LooksLikeDateFormat(formatCode))
+                    {
+                        continue;
+                    }
+
+                    foreach (var value in numCache.Descendants().Where(e =>
+                                 e.Name.LocalName == "v"
+                                 && e.Parent?.Name.LocalName == "pt"))
+                    {
+                        if (map.ShiftedDates.Contains(value.Value)
+                            && TryShiftSerial(value.Value, -map.DateShiftDays, out var original))
+                        {
+                            value.Value = original;
+                            changed = true;
+                        }
+                    }
                 }
             }
 
@@ -1617,6 +1692,14 @@ public static class XlsxZipProcessor
         return true;
     }
 
+    /// <summary>
+    /// Проверяет, что число похоже на серийный номер даты Excel (1902–2119).
+    /// Нужно для колонок «Дата» без явного дата-формата ячейки.
+    /// </summary>
+    private static bool TryParsePlausibleSerial(string raw, out double serial) =>
+        double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out serial)
+        && serial is >= 1000 and <= 80000;
+
     private static bool TryShiftIso(string raw, int days, out string shifted)
     {
         shifted = raw;
@@ -1633,6 +1716,121 @@ public static class XlsxZipProcessor
         value.Length > 0
         && value.All(ch => char.IsDigit(ch) || ch is '.' or ',' or '-' or '+')
         && value.Any(char.IsDigit);
+
+    // ------------------------------------------------------------ сессии
+
+    /// <summary>Имя скрытого определённого имени, в котором хранится id сессии.</summary>
+    public const string SessionMarkerName = "_AnonymizerSession";
+
+    /// <summary>Читает id сессии из скрытого маркера в xl/workbook.xml (или null).</summary>
+    public static string? ReadSessionMarker(string path)
+    {
+        try
+        {
+            using var stream = OpenSharedRead(path);
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            var entry = archive.GetEntry("xl/workbook.xml");
+            if (entry is null)
+            {
+                return null;
+            }
+
+            var document = LoadXml(entry);
+            var marker = document.Descendants(Ns + "definedName")
+                .FirstOrDefault(element => (string?)element.Attribute("name") == SessionMarkerName);
+            var raw = marker?.Value?.Trim();
+            if (string.IsNullOrEmpty(raw))
+            {
+                return null;
+            }
+
+            raw = raw.TrimStart('=').Trim().Trim('"');
+            return raw.Length == 0 ? null : raw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Записывает скрытый маркер сессии в xl/workbook.xml, сохраняя остальные части.</summary>
+    public static void WriteSessionMarker(string path, string sessionId)
+    {
+        var temp = path + ".marker-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var sourceStream = OpenSharedRead(path))
+            using (var source = new ZipArchive(sourceStream, ZipArchiveMode.Read))
+            using (var outputStream = File.Create(temp))
+            using (var target = new ZipArchive(outputStream, ZipArchiveMode.Create))
+            {
+                foreach (var entry in source.Entries)
+                {
+                    byte[]? replacement = null;
+                    if (entry.FullName == "xl/workbook.xml")
+                    {
+                        replacement = TransformXml(entry, document => SetSessionMarker(document, sessionId));
+                    }
+
+                    WriteEntry(target, entry, replacement);
+                }
+            }
+
+            File.Move(temp, path, true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch
+            {
+                // Временный файл удалится средствами ОС.
+            }
+        }
+    }
+
+    private static bool SetSessionMarker(XDocument document, string sessionId)
+    {
+        var root = document.Root;
+        if (root is null)
+        {
+            return false;
+        }
+
+        var definedNames = root.Element(Ns + "definedNames");
+        if (definedNames is null)
+        {
+            definedNames = new XElement(Ns + "definedNames");
+            var anchor = root.Elements().LastOrDefault(element =>
+                element.Name.LocalName is "sheets" or "externalReferences" or "functionGroups");
+            if (anchor is not null)
+            {
+                anchor.AddAfterSelf(definedNames);
+            }
+            else
+            {
+                root.AddFirst(definedNames);
+            }
+        }
+
+        var existing = definedNames.Elements(Ns + "definedName")
+            .FirstOrDefault(element => (string?)element.Attribute("name") == SessionMarkerName);
+        existing?.Remove();
+
+        // Строковая константа в определённом имени — валидная формула Excel.
+        definedNames.Add(new XElement(
+            Ns + "definedName",
+            new XAttribute("name", SessionMarkerName),
+            new XAttribute("hidden", "1"),
+            "\"" + sessionId + "\""));
+
+        return true;
+    }
 
     // ------------------------------------------------------------ заголовки
 
@@ -1750,6 +1948,11 @@ public static class XlsxZipProcessor
             return EntityType.Person;
         }
 
+        if (header.Contains("дата") || header.Contains("date") || header.Contains("срок"))
+        {
+            return EntityType.Date;
+        }
+
         return null;
     }
 
@@ -1792,6 +1995,7 @@ public static class XlsxZipProcessor
             EntityType.Address => text.Trim().Length >= 5,
             EntityType.Person => LooksLikeName(text) && !text.Any(char.IsDigit),
             EntityType.Organization => LooksLikeName(text) && !text.All(char.IsDigit),
+            EntityType.Date => PiiRules.IsDateText(text),
             _ => false
         };
     }

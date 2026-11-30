@@ -3,6 +3,7 @@ using AnonymizerPortable.Core;
 using AnonymizerPortable.Documents;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -23,6 +24,8 @@ public partial class MainWindow : Window
 
     private static readonly IBrush ChangedBackground = new SolidColorBrush(Color.Parse("#3B2F10"));
     private static readonly IBrush ChangedBorder = new SolidColorBrush(Color.Parse("#7A5C14"));
+    private static readonly IBrush SelectedBackground = new SolidColorBrush(Color.Parse("#14294A"));
+    private static readonly IBrush SelectedBorder = new SolidColorBrush(Color.Parse("#3F6FE0"));
     private static readonly IBrush HeaderBackground = new SolidColorBrush(Color.Parse("#131E33"));
     private static readonly IBrush CellBorder = new SolidColorBrush(Color.Parse("#1B2740"));
     private static readonly IBrush MutedForeground = new SolidColorBrush(Color.Parse("#8A96AD"));
@@ -33,6 +36,8 @@ public partial class MainWindow : Window
     private readonly UpdateSettings _updateSettings = UpdateSettings.Load();
     private IReadOnlyList<SheetPreview> _previews = Array.Empty<SheetPreview>();
     private HashSet<string> _keepKeys = new();
+    private readonly HashSet<string> _selectedCells = new(StringComparer.OrdinalIgnoreCase);
+    private (string Sheet, string Column, int Row)? _anchorCell;
     private string? _currentPath;
     private UpdateManifest? _pendingUpdate;
     private bool _updating;
@@ -57,10 +62,17 @@ public partial class MainWindow : Window
         AnonymizeButton.Click += async (_, _) => await AnonymizeAsync();
         RestoreButton.Click += async (_, _) => await RestoreAsync();
         RefreshPreviewButton.Click += async (_, _) => await AnalyzeAsync(false);
-        ApplyManualButton.Click += async (_, _) => await AnalyzeAsync(false);
+        ClearSelectionButton.Click += (_, _) => ClearSelection();
         UpdateButton.Click += async (_, _) => await UpdateButtonAsync();
         SheetBox.SelectionChanged += (_, _) => RenderPreview();
         Opened += async (_, _) => await AutoCheckUpdatesAsync();
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                ClearSelection();
+            }
+        };
 
         VersionText.Text = $"v{UpdateService.CurrentVersion} · .NET 8 · Avalonia";
         AutoUpdateCheck.IsChecked = _updateSettings.AutoCheck;
@@ -260,25 +272,32 @@ public partial class MainWindow : Window
         var columns = ColumnsBox.Text?.Trim();
         var rows = RowsBox.Text?.Trim();
         var cells = CellsBox.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(columns)
-            && string.IsNullOrWhiteSpace(rows)
-            && string.IsNullOrWhiteSpace(cells))
+        var hasRanges = !string.IsNullOrWhiteSpace(columns)
+            || !string.IsNullOrWhiteSpace(rows)
+            || !string.IsNullOrWhiteSpace(cells);
+        var onlySelected = ScopeBox.SelectedIndex == 1;
+
+        if (!hasRanges && _selectedCells.Count == 0 && !onlySelected)
         {
             return null;
         }
 
         var manual = new ManualSelection
         {
-            OnlySelected = OnlySelectedCheck.IsChecked == true,
-            Force = ForceCheck.IsChecked != false
+            OnlySelected = onlySelected,
+            Force = true,
+            ExplicitCells = new HashSet<string>(_selectedCells, StringComparer.OrdinalIgnoreCase)
         };
 
-        manual.Ranges.Add(new ManualRange
+        if (hasRanges)
         {
-            Columns = string.IsNullOrWhiteSpace(columns) ? null : columns,
-            Rows = string.IsNullOrWhiteSpace(rows) ? null : rows,
-            Cells = string.IsNullOrWhiteSpace(cells) ? null : cells
-        });
+            manual.Ranges.Add(new ManualRange
+            {
+                Columns = string.IsNullOrWhiteSpace(columns) ? null : columns,
+                Rows = string.IsNullOrWhiteSpace(rows) ? null : rows,
+                Cells = string.IsNullOrWhiteSpace(cells) ? null : cells
+            });
+        }
 
         return manual;
     }
@@ -299,9 +318,12 @@ public partial class MainWindow : Window
 
         _currentPath = files[0].Path.LocalPath;
         _keepKeys.Clear();
+        _selectedCells.Clear();
+        _anchorCell = null;
         _previews = Array.Empty<SheetPreview>();
         SheetBox.ItemsSource = null;
         PreviewGrid.Children.Clear();
+        UpdateSelectionText();
 
         FileNameText.Text = Path.GetFileName(_currentPath);
         StatusText.Text = _currentPath;
@@ -466,6 +488,8 @@ public partial class MainWindow : Window
             PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(160)));
         }
 
+        var sheetName = preview.Name;
+
         PreviewGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         AddPreviewCell(0, 0, "Строка", isHeader: true, isChanged: false);
         for (var i = 0; i < columns.Count; i++)
@@ -492,7 +516,10 @@ public partial class MainWindow : Window
                     text = $"{Trim(after)}\nбыло: {Trim(before)}";
                 }
 
-                AddPreviewCell(gridRow, i + 1, text, isHeader: false, isChanged: changed);
+                var address = columns[i] + row;
+                var selected = _selectedCells.Contains(ManualSelection.CellKey(sheetName, address));
+                AddPreviewCell(gridRow, i + 1, text, isHeader: false, isChanged: changed,
+                    sheetName: sheetName, address: address, isSelected: selected);
             }
 
             gridRow++;
@@ -507,7 +534,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AddPreviewCell(int row, int column, string text, bool isHeader, bool isChanged)
+    private void AddPreviewCell(
+        int row,
+        int column,
+        string text,
+        bool isHeader,
+        bool isChanged,
+        string? sheetName = null,
+        string? address = null,
+        bool isSelected = false)
     {
         var textBlock = new TextBlock
         {
@@ -531,10 +566,15 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(1),
             Background = isHeader
                 ? HeaderBackground
-                : isChanged ? ChangedBackground : Brushes.Transparent
+                : isSelected ? SelectedBackground : isChanged ? ChangedBackground : Brushes.Transparent
         };
 
-        if (isChanged)
+        if (isSelected)
+        {
+            border.BorderBrush = SelectedBorder;
+            border.BorderThickness = new Thickness(2);
+        }
+        else if (isChanged)
         {
             border.BorderBrush = ChangedBorder;
         }
@@ -544,9 +584,133 @@ public partial class MainWindow : Window
             textBlock.FontWeight = FontWeight.SemiBold;
         }
 
+        if (!isHeader && sheetName is not null && address is not null)
+        {
+            var cellSheet = sheetName;
+            var cellAddress = address;
+            border.Cursor = new Cursor(StandardCursorType.Hand);
+            border.PointerPressed += (_, e) => OnCellPointerPressed(e, cellSheet, cellAddress);
+        }
+
         Grid.SetRow(border, row);
         Grid.SetColumn(border, column);
         PreviewGrid.Children.Add(border);
+    }
+
+    private void OnCellPointerPressed(PointerPressedEventArgs e, string sheetName, string address)
+    {
+        var key = ManualSelection.CellKey(sheetName, address);
+        var column = new string(address.Where(char.IsLetter).ToArray());
+        var rowText = new string(address.Where(char.IsDigit).ToArray());
+        if (column.Length == 0 || !int.TryParse(rowText, out var row))
+        {
+            return;
+        }
+
+        var modifiers = e.KeyModifiers;
+        if (modifiers.HasFlag(KeyModifiers.Shift)
+            && _anchorCell is { } anchor
+            && string.Equals(anchor.Sheet, sheetName, StringComparison.OrdinalIgnoreCase))
+        {
+            var fromColumn = ColumnIndex(anchor.Column);
+            var toColumn = ColumnIndex(column);
+            if (fromColumn > 0 && toColumn > 0)
+            {
+                var minColumn = Math.Min(fromColumn, toColumn);
+                var maxColumn = Math.Max(fromColumn, toColumn);
+                var minRow = Math.Min(anchor.Row, row);
+                var maxRow = Math.Max(anchor.Row, row);
+                for (var c = minColumn; c <= maxColumn; c++)
+                {
+                    var name = ColumnName(c);
+                    for (var r = minRow; r <= maxRow; r++)
+                    {
+                        _selectedCells.Add(ManualSelection.CellKey(sheetName, name + r));
+                    }
+                }
+            }
+        }
+        else if (modifiers.HasFlag(KeyModifiers.Control))
+        {
+            if (!_selectedCells.Remove(key))
+            {
+                _selectedCells.Add(key);
+            }
+
+            _anchorCell = (sheetName, column, row);
+        }
+        else
+        {
+            if (_selectedCells.Count == 1 && _selectedCells.Contains(key))
+            {
+                _selectedCells.Clear();
+            }
+            else
+            {
+                _selectedCells.Clear();
+                _selectedCells.Add(key);
+            }
+
+            _anchorCell = (sheetName, column, row);
+        }
+
+        e.Handled = true;
+        UpdateSelectionText();
+        RenderPreview();
+    }
+
+    private void ClearSelection()
+    {
+        if (_selectedCells.Count == 0)
+        {
+            return;
+        }
+
+        _selectedCells.Clear();
+        _anchorCell = null;
+        UpdateSelectionText();
+        RenderPreview();
+    }
+
+    private void UpdateSelectionText()
+    {
+        if (SelectionText is null)
+        {
+            return;
+        }
+
+        SelectionText.Text = _selectedCells.Count == 0
+            ? "Выбрано ячеек: 0. Выбранные ячейки обезличиваются принудительно, даже если шаблоны их не нашли."
+            : $"Выбрано ячеек: {_selectedCells.Count:N0}. Они будут обезличены принудительно.";
+    }
+
+    private static int ColumnIndex(string letters)
+    {
+        var index = 0;
+        foreach (var ch in letters.ToUpperInvariant())
+        {
+            if (ch is < 'A' or > 'Z')
+            {
+                return 0;
+            }
+
+            index = index * 26 + (ch - 'A' + 1);
+        }
+
+        return index;
+    }
+
+    private static string ColumnName(int index)
+    {
+        var name = string.Empty;
+        while (index > 0)
+        {
+            var remainder = (index - 1) % 26;
+            name = (char)('A' + remainder) + name;
+            index = (index - 1) / 26;
+        }
+
+        return name;
     }
 
     private static string Trim(string text)
@@ -567,6 +731,16 @@ public partial class MainWindow : Window
         if (settings.EnabledTypes.Count == 0)
         {
             StatusText.Text = "Выберите хотя бы одну категорию для обезличивания.";
+            return;
+        }
+
+        if (ScopeBox.SelectedIndex == 1
+            && _selectedCells.Count == 0
+            && string.IsNullOrWhiteSpace(ColumnsBox.Text)
+            && string.IsNullOrWhiteSpace(RowsBox.Text)
+            && string.IsNullOrWhiteSpace(CellsBox.Text))
+        {
+            StatusText.Text = "Режим «только выбранные»: выберите ячейки в предпросмотре.";
             return;
         }
 
@@ -601,17 +775,21 @@ public partial class MainWindow : Window
             StatusText.Text = "Анонимизация…";
             Progress.Value = 70;
 
-            var result = await Task.Run(() => _service.AnonymizeFile(source, output, settings));
+            var result = await Task.Run(() =>
+                _service.AnonymizeFile(source, output, settings, rememberOriginal: true));
 
             try
             {
                 DocumentService.SaveRestoreMap(result);
-                MapText.Text = "Карта замен: " + RestoreMap.PathFor(result.OutputPath);
             }
-            catch (Exception ex)
+            catch
             {
-                MapText.Text = "Не удалось сохранить карту замен: " + ex.Message;
+                // Карта уже сохранена в сессии; файл рядом — дополнительная страховка.
             }
+
+            MapText.Text = result.SessionId is not null
+                ? "Сессия сохранена. Верните изменённый файл — данные восстановятся автоматически."
+                : "Карта замен: " + RestoreMap.PathFor(result.OutputPath);
 
             var project = new AnonymizationProject
             {
@@ -658,13 +836,13 @@ public partial class MainWindow : Window
         }
 
         var input = files[0].Path.LocalPath;
-        var mapPath = RestoreMap.FindNear(input);
+        var map = _service.FindRestoreMap(input, out var mapSource);
 
-        if (mapPath is null)
+        if (map is null)
         {
             var maps = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Выберите карту замен (*.anonmap.json)",
+                Title = "Карта замен не найдена в сессии. Выберите *.anonmap.json",
                 AllowMultiple = false,
                 FileTypeFilter = new[]
                 {
@@ -678,7 +856,8 @@ public partial class MainWindow : Window
                 return;
             }
 
-            mapPath = maps[0].Path.LocalPath;
+            map = RestoreMap.Load(maps[0].Path.LocalPath);
+            mapSource = maps[0].Path.LocalPath;
         }
 
         var extension = Path.GetExtension(input);
@@ -710,11 +889,11 @@ public partial class MainWindow : Window
             StatusText.Text = "Восстановление исходных значений…";
             Progress.Value = 60;
 
-            var map = RestoreMap.Load(mapPath);
-            await Task.Run(() => _service.RestoreFile(input, output, map));
+            var restoreMap = map!;
+            await Task.Run(() => _service.RestoreFile(input, output, restoreMap));
 
             Progress.Value = 100;
-            StatusText.Text = $"Исходные данные восстановлены: {output} | замен: {map.Replacements.Count:N0}";
+            StatusText.Text = $"Исходные данные восстановлены: {output} | замен: {restoreMap.Replacements.Count:N0} | карта: {mapSource}";
             UpdateJournal($"Восстановлено: {Path.GetFileName(output)}");
         }
         catch (Exception ex)

@@ -211,11 +211,11 @@ try
     var dateSerial = new DateTime(2026, 1, 31).ToOADate();
     CreateDateWorkbook(datesPath, dateSerial);
 
-    var datesResult = service.AnonymizeFile(datesPath, Path.Combine(workDirectory, "dates.clean.xlsx"),
-        new AnonymizationSettings());
-    var datesText = ReadXlsxValues(Path.Combine(workDirectory, "dates.clean.xlsx"));
+    var datesClean = Path.Combine(workDirectory, "dates.clean.xlsx");
+    var datesResult = service.AnonymizeFile(datesPath, datesClean, new AnonymizationSettings());
+    var datesText = ReadXlsxValues(datesClean);
 
-    foreach (var value in new[] { "12.01.2026", "2026-01-31", "12 января 2026" })
+    foreach (var value in new[] { "12.01.2026", "2026-01-31", "12 января 2026", "01.02.26" })
     {
         if (datesText.Contains(value, StringComparison.Ordinal))
         {
@@ -223,23 +223,36 @@ try
         }
     }
 
-    var shifted = ReadCellValue(Path.Combine(workDirectory, "dates.clean.xlsx"), "A2");
-    if (shifted is null || shifted == dateSerial.ToString(CultureInfo.InvariantCulture))
+    var originalSerial = dateSerial.ToString(CultureInfo.InvariantCulture);
+    foreach (var address in new[] { "A2", "B2" })
     {
-        failures.Add("DATES: дата Excel не сдвинута");
+        var shifted = ReadCellValue(datesClean, address);
+        if (shifted is null || shifted == originalSerial)
+        {
+            failures.Add($"DATES: дата Excel в {address} не сдвинута (без стиля — по заголовку)");
+        }
     }
 
     DocumentService.SaveRestoreMap(datesResult);
     var datesMap = RestoreMap.Load(RestoreMap.PathFor(datesResult.OutputPath));
     var datesRestored = Path.Combine(workDirectory, "dates.restored.xlsx");
-    service.RestoreFile(datesResult.OutputPath, datesRestored, datesMap);
-    var restoredSerial = ReadCellValue(datesRestored, "A2");
-    if (restoredSerial != dateSerial.ToString(CultureInfo.InvariantCulture))
+    service.RestoreFile(datesClean, datesRestored, datesMap);
+    foreach (var address in new[] { "A2", "B2" })
     {
-        failures.Add($"DATES: дата не восстановлена ({restoredSerial} != {dateSerial})");
+        var restoredSerial = ReadCellValue(datesRestored, address);
+        if (restoredSerial != originalSerial)
+        {
+            failures.Add($"DATES: дата {address} не восстановлена ({restoredSerial} != {originalSerial})");
+        }
     }
 
-    Console.WriteLine("DATES: текстовые и числовые даты обработаны и восстановлены");
+    var restoredText = ReadXlsxValues(datesRestored);
+    if (!restoredText.Contains("01.02.26 0:00", StringComparison.Ordinal))
+    {
+        failures.Add("DATES: текстовая дата со временем не восстановлена");
+    }
+
+    Console.WriteLine("DATES: даты со стилем и без стиля обработаны и восстановлены");
 }
 catch (Exception ex)
 {
@@ -266,7 +279,23 @@ try
         failures.Add("MANUAL: режим «только выбранные» затронул чужие ячейки");
     }
 
-    Console.WriteLine("MANUAL: ручной выбор ячейки работает");
+    // Выбор мышью передаётся как ExplicitCells: «Лист|F2».
+    var explicitManual = new ManualSelection { OnlySelected = true, Force = true };
+    explicitManual.ExplicitCells.Add(ManualSelection.CellKey("Контакты", "F2"));
+    var explicitPath = Path.Combine(workDirectory, "contacts.explicit.xlsx");
+    service.AnonymizeFile(contactsPath, explicitPath, new AnonymizationSettings { Manual = explicitManual });
+    var explicitValues = ReadXlsxValues(explicitPath);
+    if (explicitValues.Contains("Иванов Иван Иванович", StringComparison.Ordinal))
+    {
+        failures.Add("MANUAL: ячейка, выбранная мышью, не обезличена");
+    }
+
+    if (!explicitValues.Contains("ivan@example.com", StringComparison.Ordinal))
+    {
+        failures.Add("MANUAL: выбор мышью затронул невыбранные ячейки");
+    }
+
+    Console.WriteLine("MANUAL: ручной выбор ячейки и выбор мышью работают");
 }
 catch (Exception ex)
 {
@@ -310,6 +339,53 @@ try
 catch (Exception ex)
 {
     failures.Add("RESTORE: исключение — " + ex.Message);
+}
+
+// 8b. Авто-восстановление по маркеру сессии, без указания карты.
+try
+{
+    var sessionSource = Path.Combine(workDirectory, "session.source.xlsx");
+    File.Copy(contactsPath, sessionSource, true);
+    var sessionAnon = Path.Combine(workDirectory, "session.anonymized.xlsx");
+    var sessionResult = service.AnonymizeFile(sessionSource, sessionAnon, new AnonymizationSettings(), rememberOriginal: true);
+    if (sessionResult.SessionId is null)
+    {
+        failures.Add("SESSION: сессия не создана");
+    }
+    else if (!SessionStore.Exists(sessionResult.SessionId))
+    {
+        failures.Add("SESSION: данные сессии не сохранены");
+    }
+
+    var sessionModified = Path.Combine(workDirectory, "session.modified.xlsx");
+    ModifyWorkbook(sessionAnon, sessionModified);
+
+    var sessionRestored = Path.Combine(workDirectory, "session.restored.xlsx");
+    service.RestoreFile(sessionModified, sessionRestored); // карта не передаётся
+
+    var sessionValues = ReadXlsxValues(sessionRestored);
+    foreach (var value in new[]
+             {
+                 "Иванов Иван Иванович", "ivan@example.com", "79991234567",
+                 "7707083893", "г. Москва, ул. Тверская, д. 1, кв. 5", "Волга-Трейд ООО"
+             })
+    {
+        if (!sessionValues.Contains(value, StringComparison.Ordinal))
+        {
+            failures.Add($"SESSION: значение не вернулось без карты — «{value}»");
+        }
+    }
+
+    if (Regex.IsMatch(sessionValues, "~[0-9A-F]{10}"))
+    {
+        failures.Add("SESSION: в результате остались токены замен");
+    }
+
+    Console.WriteLine("SESSION: авто-восстановление по маркеру без карты работает");
+}
+catch (Exception ex)
+{
+    failures.Add("SESSION: исключение — " + ex.Message);
 }
 
 // 9. Таблицы Excel: заголовки и автофильтры согласованы, книга валидна.
@@ -612,14 +688,19 @@ static void CreateDateWorkbook(string path, double dateSerial)
         InlineString = new S.InlineString(new S.Text(text))
     };
 
-    void AddTextRow(uint index, string text)
+    void AddTextRow(uint index, string column, string text)
     {
         var row = new S.Row { RowIndex = index };
-        row.Append(TextCell("A" + index, text));
+        row.Append(TextCell(column + index, text));
         sheetData.Append(row);
     }
 
-    AddTextRow(1U, "Дата");
+    // Две колонки «Дата»: A — с дата-форматом ячейки, B — без него.
+    var headerRow = new S.Row { RowIndex = 1U };
+    headerRow.Append(TextCell("A1", "Дата"));
+    headerRow.Append(TextCell("B1", "Дата"));
+    sheetData.Append(headerRow);
+
     var dateRow = new S.Row { RowIndex = 2U };
     dateRow.Append(new S.Cell
     {
@@ -627,10 +708,21 @@ static void CreateDateWorkbook(string path, double dateSerial)
         StyleIndex = 1U,
         CellValue = new S.CellValue(dateSerial.ToString(CultureInfo.InvariantCulture))
     });
+    // B2 — серийный номер даты без дата-формата: должен сдвинуться по заголовку колонки.
+    dateRow.Append(new S.Cell
+    {
+        CellReference = "B2",
+        CellValue = new S.CellValue(dateSerial.ToString(CultureInfo.InvariantCulture))
+    });
     sheetData.Append(dateRow);
-    AddTextRow(3U, "12.01.2026");
-    AddTextRow(4U, "2026-01-31");
-    AddTextRow(5U, "12 января 2026");
+
+    var textRow = new S.Row { RowIndex = 3U };
+    textRow.Append(TextCell("A3", "12.01.2026"));
+    textRow.Append(TextCell("B3", "01.02.26 0:00"));
+    sheetData.Append(textRow);
+
+    AddTextRow(4U, "A", "2026-01-31");
+    AddTextRow(5U, "A", "12 января 2026");
 
     workbookPart.Workbook.AppendChild(new S.Sheets(new S.Sheet
     {
