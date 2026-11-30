@@ -180,7 +180,8 @@ public sealed class ManualSelection
     public List<ManualRange> Ranges { get; set; } = new();
 
     /// <summary>
-    /// Ячейки, выбранные мышью в предпросмотре. Ключи вида «Лист|B5».
+    /// Ячейки, выбранные мышью в предпросмотре. Хранятся адреса вида «B5»
+    /// и действуют на всех листах книги.
     /// </summary>
     public HashSet<string> ExplicitCells { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -193,14 +194,15 @@ public sealed class ManualSelection
     public bool IsEmpty =>
         ExplicitCells.Count == 0 && (Ranges.Count == 0 || Ranges.All(range => range.IsEmpty));
 
-    public static string CellKey(string sheetName, string address) => $"{sheetName}|{address}";
+    public static string CellKey(string address) => address.Trim().ToUpperInvariant();
 
-    public bool IsExplicitlySelected(string sheetName, string column, int row) =>
-        ExplicitCells.Contains(CellKey(sheetName, column + row));
+    public bool IsExplicitlySelected(string column, int row) =>
+        ExplicitCells.Contains(CellKey(column + row));
 
     public bool Matches(string sheetName, string column, int row)
     {
-        if (IsExplicitlySelected(sheetName, column, row))
+        // Выбор мышью общий для всех листов: адрес B5 действует на каждом листе.
+        if (IsExplicitlySelected(column, row))
         {
             return true;
         }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace AnonymizerPortable.Core;
@@ -216,6 +217,147 @@ public static class PiiRules
         ["мая"] = 5, ["июня"] = 6, ["июля"] = 7, ["августа"] = 8,
         ["сентября"] = 9, ["октября"] = 10, ["ноября"] = 11, ["декабря"] = 12
     };
+
+    private static readonly string[] MonthNamesGenitive =
+    {
+        string.Empty, "января", "февраля", "марта", "апреля", "мая", "июня",
+        "июля", "августа", "сентября", "октября", "ноября", "декабря"
+    };
+
+    /// <summary>
+    /// Сдвигает текстовую дату на заданное число дней, сохраняя исходный формат
+    /// (dd.MM.yyyy, dd.MM.yy, ISO с временем, «12 января 2026»).
+    /// </summary>
+    public static bool TryShiftDateText(string text, int days, out string shifted)
+    {
+        shifted = text;
+        if (string.IsNullOrWhiteSpace(text) || days == 0)
+        {
+            return false;
+        }
+
+        var value = text.Trim();
+
+        // Отделяем время: «01.02.26 0:00», «2026-01-31T10:00:00».
+        var timeSuffix = string.Empty;
+        var separatorIndex = value.IndexOfAny(new[] { 'T', ' ' });
+        if (separatorIndex > 0 && value.IndexOf(':', separatorIndex) > 0)
+        {
+            timeSuffix = value[separatorIndex..];
+            value = value[..separatorIndex];
+        }
+
+        var iso = Regex.Match(value, @"^(\d{4})-(\d{2})-(\d{2})$");
+        if (iso.Success)
+        {
+            if (!TryBuildDate(
+                    int.Parse(iso.Groups[3].Value, CultureInfo.InvariantCulture),
+                    int.Parse(iso.Groups[2].Value, CultureInfo.InvariantCulture),
+                    int.Parse(iso.Groups[1].Value, CultureInfo.InvariantCulture),
+                    out var isoDate))
+            {
+                return false;
+            }
+
+            shifted = isoDate.AddDays(days).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + timeSuffix;
+            return true;
+        }
+
+        var dotted = Regex.Match(value, @"^(\d{1,2})([./-])(\d{1,2})\2(\d{2,4})$");
+        if (dotted.Success)
+        {
+            var dayText = dotted.Groups[1].Value;
+            var monthText = dotted.Groups[3].Value;
+            var yearText = dotted.Groups[4].Value;
+            var year = int.Parse(yearText, CultureInfo.InvariantCulture);
+            if (yearText.Length == 2)
+            {
+                year += 2000;
+            }
+
+            if (!TryBuildDate(int.Parse(dayText, CultureInfo.InvariantCulture),
+                    int.Parse(monthText, CultureInfo.InvariantCulture), year, out var date))
+            {
+                return false;
+            }
+
+            var separator = dotted.Groups[2].Value;
+            var dayFormat = dayText.Length == 2 ? "dd" : "d";
+            var monthFormat = monthText.Length == 2 ? "MM" : "M";
+            var yearFormat = yearText.Length == 2 ? "yy" : "yyyy";
+            shifted = date.AddDays(days)
+                    .ToString($"{dayFormat}{separator}{monthFormat}{separator}{yearFormat}", CultureInfo.InvariantCulture)
+                + timeSuffix;
+            return true;
+        }
+
+        var russian = Regex.Match(value, @"^(\d{1,2})\s+([а-яё]+)\s+(\d{4})$", RegexOptions.IgnoreCase);
+        if (russian.Success && MonthNames.TryGetValue(russian.Groups[2].Value, out var month))
+        {
+            if (!TryBuildDate(int.Parse(russian.Groups[1].Value, CultureInfo.InvariantCulture), month,
+                    int.Parse(russian.Groups[3].Value, CultureInfo.InvariantCulture), out var date))
+            {
+                return false;
+            }
+
+            var shiftedDate = date.AddDays(days);
+            shifted = $"{shiftedDate.Day} {MonthNamesGenitive[shiftedDate.Month]} {shiftedDate.Year}";
+            return true;
+        }
+
+        return false;
+    }
+
+    private static readonly Regex DateInTextPattern = new(
+        @"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4}",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Сдвигает все даты внутри текста, сохраняя остальной текст.</summary>
+    public static bool ShiftDatesInText(string text, int days, out string shifted)
+    {
+        shifted = text;
+        if (string.IsNullOrEmpty(text) || days == 0)
+        {
+            return false;
+        }
+
+        var changed = false;
+        var result = DateInTextPattern.Replace(text, match =>
+        {
+            if (TryShiftDateText(match.Value, days, out var replacement))
+            {
+                changed = true;
+                return replacement;
+            }
+
+            return match.Value;
+        });
+
+        if (!changed)
+        {
+            return false;
+        }
+
+        shifted = result;
+        return true;
+    }
+
+    private static bool TryBuildDate(int day, int month, int year, out DateTime date)
+    {
+        date = default;
+        if (year is < 1900 or > 2100 || month is < 1 or > 12 || day < 1)
+        {
+            return false;
+        }
+
+        if (day > DateTime.DaysInMonth(year, month))
+        {
+            return false;
+        }
+
+        date = new DateTime(year, month, day);
+        return true;
+    }
 
     /// <summary>Проверка даты с названием месяца: «12 января 2026».</summary>
     public static bool IsValidTextDate(string candidate)

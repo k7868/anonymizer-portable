@@ -254,7 +254,7 @@
               <StackPanel>
                 <TextBlock Classes="cardTitle" Text="Предпросмотр «до и после»"/>
                 <TextBlock Classes="muted" Margin="0,4,0,0" TextWrapping="Wrap"
-                           Text="Жёлтая ячейка — значение будет заменено. Клик — выбрать ячейку, Shift+клик — диапазон, Ctrl+клик — добавить или убрать. Повторный клик — снять выделение."/>
+                           Text="Жёлтая ячейка — значение будет заменено. Клик — выбрать, Shift+клик — диапазон, Ctrl+клик — добавить или убрать, повторный клик — снять. Выделение сохраняется и действует на всех листах книги."/>
               </StackPanel>
               <ComboBox x:Name="SheetBox" Grid.Column="1" Width="220" VerticalAlignment="Center" Margin="8,0"/>
               <Button x:Name="RefreshPreviewButton" Grid.Column="2" Classes="ghost" Content="Обновить"/>

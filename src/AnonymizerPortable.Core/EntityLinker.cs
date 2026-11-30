@@ -20,15 +20,24 @@ public sealed class EntityLinker
     private readonly Dictionary<EntityType, int> _counters = new();
     private readonly AnonymizationMode _mode;
     private readonly bool _consistent;
+    private readonly int _dateShiftDays;
+
+    /// <summary>Сдвиг дат по умолчанию (два года назад) — совпадает с числовыми датами Excel.</summary>
+    public const int DefaultDateShiftDays = -731;
 
     private static readonly Regex PseudonymPattern = new(
         @"^\[(?<type>.+)_(?<number>\d+)(?:~[0-9A-F]+)?\]$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    public EntityLinker(AnonymizationMode mode, bool consistent = true, IReadOnlyDictionary<string, string>? existingMap = null)
+    public EntityLinker(
+        AnonymizationMode mode,
+        bool consistent = true,
+        IReadOnlyDictionary<string, string>? existingMap = null,
+        int dateShiftDays = DefaultDateShiftDays)
     {
         _mode = mode;
         _consistent = consistent;
+        _dateShiftDays = dateShiftDays;
         _map = existingMap is null
             ? new Dictionary<string, string>(StringComparer.Ordinal)
             : new Dictionary<string, string>(existingMap, StringComparer.Ordinal);
@@ -67,6 +76,39 @@ public sealed class EntityLinker
 
     public string GetReplacement(Entity entity)
     {
+        // Даты не превращаем в токены: сдвигаем на фиксированное число дней,
+        // сохраняя формат. Так предпросмотр и результат выглядят как настоящие даты.
+        if (entity.Type == EntityType.Date && _dateShiftDays != 0)
+        {
+            string? shiftedDate = null;
+            if (PiiRules.TryShiftDateText(entity.Value, _dateShiftDays, out var exactDate))
+            {
+                shiftedDate = exactDate;
+            }
+            else if (PiiRules.ShiftDatesInText(entity.Value, _dateShiftDays, out var withinText))
+            {
+                shiftedDate = withinText;
+            }
+
+            if (shiftedDate is not null)
+            {
+                var dateKey = KeyOf(entity);
+                if (_consistent && _map.TryGetValue(dateKey, out var existingDate))
+                {
+                    Remember(existingDate, entity.Value);
+                    return existingDate;
+                }
+
+                if (_consistent)
+                {
+                    _map[dateKey] = shiftedDate;
+                }
+
+                Remember(shiftedDate, entity.Value);
+                return shiftedDate;
+            }
+        }
+
         var key = KeyOf(entity);
         if (_consistent && _map.TryGetValue(key, out var existing))
         {

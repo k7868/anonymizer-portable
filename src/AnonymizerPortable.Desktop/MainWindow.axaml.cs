@@ -517,7 +517,7 @@ public partial class MainWindow : Window
                 }
 
                 var address = columns[i] + row;
-                var selected = _selectedCells.Contains(ManualSelection.CellKey(sheetName, address));
+                var selected = _selectedCells.Contains(ManualSelection.CellKey(address));
                 AddPreviewCell(gridRow, i + 1, text, isHeader: false, isChanged: changed,
                     sheetName: sheetName, address: address, isSelected: selected);
             }
@@ -599,7 +599,7 @@ public partial class MainWindow : Window
 
     private void OnCellPointerPressed(PointerPressedEventArgs e, string sheetName, string address)
     {
-        var key = ManualSelection.CellKey(sheetName, address);
+        var key = ManualSelection.CellKey(address);
         var column = new string(address.Where(char.IsLetter).ToArray());
         var rowText = new string(address.Where(char.IsDigit).ToArray());
         if (column.Length == 0 || !int.TryParse(rowText, out var row))
@@ -608,9 +608,7 @@ public partial class MainWindow : Window
         }
 
         var modifiers = e.KeyModifiers;
-        if (modifiers.HasFlag(KeyModifiers.Shift)
-            && _anchorCell is { } anchor
-            && string.Equals(anchor.Sheet, sheetName, StringComparison.OrdinalIgnoreCase))
+        if (modifiers.HasFlag(KeyModifiers.Shift) && _anchorCell is { } anchor)
         {
             var fromColumn = ColumnIndex(anchor.Column);
             var toColumn = ColumnIndex(column);
@@ -625,7 +623,7 @@ public partial class MainWindow : Window
                     var name = ColumnName(c);
                     for (var r = minRow; r <= maxRow; r++)
                     {
-                        _selectedCells.Add(ManualSelection.CellKey(sheetName, name + r));
+                        _selectedCells.Add(ManualSelection.CellKey(name + r));
                     }
                 }
             }
@@ -680,8 +678,8 @@ public partial class MainWindow : Window
         }
 
         SelectionText.Text = _selectedCells.Count == 0
-            ? "Выбрано ячеек: 0. Выбранные ячейки обезличиваются принудительно, даже если шаблоны их не нашли."
-            : $"Выбрано ячеек: {_selectedCells.Count:N0}. Они будут обезличены принудительно.";
+            ? "Выбрано ячеек: 0. Выбор мышью действует на всех листах книги."
+            : $"Выбрано ячеек: {_selectedCells.Count:N0} (адреса действуют на всех листах). Они будут обезличены принудительно.";
     }
 
     private static int ColumnIndex(string letters)

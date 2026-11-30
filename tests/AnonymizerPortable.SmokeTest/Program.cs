@@ -223,6 +223,12 @@ try
         }
     }
 
+    var datePreviews = service.Preview(datesPath, new AnonymizationSettings());
+    if (datePreviews.Any(preview => Regex.IsMatch(preview.After, "~[0-9A-F]{10}")))
+    {
+        failures.Add("DATES: в предпросмотре даты остались токенами вместо сдвинутых дат");
+    }
+
     var originalSerial = dateSerial.ToString(CultureInfo.InvariantCulture);
     foreach (var address in new[] { "A2", "B2" })
     {
@@ -281,7 +287,7 @@ try
 
     // Выбор мышью передаётся как ExplicitCells: «Лист|F2».
     var explicitManual = new ManualSelection { OnlySelected = true, Force = true };
-    explicitManual.ExplicitCells.Add(ManualSelection.CellKey("Контакты", "F2"));
+    explicitManual.ExplicitCells.Add(ManualSelection.CellKey("F2"));
     var explicitPath = Path.Combine(workDirectory, "contacts.explicit.xlsx");
     service.AnonymizeFile(contactsPath, explicitPath, new AnonymizationSettings { Manual = explicitManual });
     var explicitValues = ReadXlsxValues(explicitPath);
