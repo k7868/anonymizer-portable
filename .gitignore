@@ -1,0 +1,18 @@
+# Сборка
+bin/
+obj/
+dist/
+
+# Тестовые данные и реальные документы — не публиковать
+samples/
+*.anonmap.json
+*.project.json
+
+# Генерируется publish-release.ps1
+update.json
+update-config.json
+
+# Локальные настройки
+*.user
+.vs/
+.idea/

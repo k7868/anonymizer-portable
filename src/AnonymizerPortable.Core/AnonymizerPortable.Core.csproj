@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>AnonymizerPortable.Core</RootNamespace>
+    <AssemblyName>AnonymizerPortable.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,750 @@
+using System.Collections.ObjectModel;
+using AnonymizerPortable.Core;
+using AnonymizerPortable.Documents;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+
+namespace AnonymizerPortable.Desktop;
+
+public partial class MainWindow : Window
+{
+    private static readonly FilePickerFileType SupportedFiles = new("Все поддерживаемые")
+    {
+        Patterns = new[]
+        {
+            "*.txt", "*.md", "*.csv", "*.tsv", "*.json", "*.xml", "*.html", "*.htm", "*.log",
+            "*.docx", "*.xlsx", "*.xlsm", "*.xls", "*.xlsb", "*.ods", "*.pdf"
+        }
+    };
+
+    private static readonly IBrush ChangedBackground = new SolidColorBrush(Color.Parse("#3B2F10"));
+    private static readonly IBrush ChangedBorder = new SolidColorBrush(Color.Parse("#7A5C14"));
+    private static readonly IBrush HeaderBackground = new SolidColorBrush(Color.Parse("#131E33"));
+    private static readonly IBrush CellBorder = new SolidColorBrush(Color.Parse("#1B2740"));
+    private static readonly IBrush MutedForeground = new SolidColorBrush(Color.Parse("#8A96AD"));
+
+    private readonly DocumentService _service = new();
+    private readonly ObservableCollection<string> _entityLines = new();
+    private readonly ObservableCollection<string> _journalLines = new();
+    private readonly UpdateSettings _updateSettings = UpdateSettings.Load();
+    private IReadOnlyList<SheetPreview> _previews = Array.Empty<SheetPreview>();
+    private HashSet<string> _keepKeys = new();
+    private string? _currentPath;
+    private UpdateManifest? _pendingUpdate;
+    private bool _updating;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        EntitiesList.ItemsSource = _entityLines;
+        JournalList.ItemsSource = _journalLines;
+
+        try
+        {
+            Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://AnonymizerPortable/Assets/app.ico")));
+        }
+        catch
+        {
+            // Иконка окна не критична для работы приложения.
+        }
+
+        OpenButton.Click += async (_, _) => await OpenAsync();
+        DetectButton.Click += async (_, _) => await AnalyzeAsync(true);
+        AnonymizeButton.Click += async (_, _) => await AnonymizeAsync();
+        RestoreButton.Click += async (_, _) => await RestoreAsync();
+        RefreshPreviewButton.Click += async (_, _) => await AnalyzeAsync(false);
+        ApplyManualButton.Click += async (_, _) => await AnalyzeAsync(false);
+        UpdateButton.Click += async (_, _) => await UpdateButtonAsync();
+        SheetBox.SelectionChanged += (_, _) => RenderPreview();
+        Opened += async (_, _) => await AutoCheckUpdatesAsync();
+
+        VersionText.Text = $"v{UpdateService.CurrentVersion} · .NET 8 · Avalonia";
+        AutoUpdateCheck.IsChecked = _updateSettings.AutoCheck;
+        AutoUpdateCheck.IsCheckedChanged += (_, _) =>
+        {
+            _updateSettings.AutoCheck = AutoUpdateCheck.IsChecked == true;
+            _updateSettings.Save();
+        };
+
+        if (string.IsNullOrWhiteSpace(_updateSettings.ManifestUrl))
+        {
+            UpdateButton.IsVisible = false;
+            AutoUpdateCheck.IsVisible = false;
+        }
+
+        DetectButton.IsEnabled = false;
+        AnonymizeButton.IsEnabled = false;
+        UpdateRulesText();
+    }
+
+    private async Task AutoCheckUpdatesAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_updateSettings.ManifestUrl) || !_updateSettings.AutoCheck)
+        {
+            return;
+        }
+
+        if (_updateSettings.LastCheckUtc is { } last && DateTime.UtcNow - last < TimeSpan.FromHours(12))
+        {
+            return;
+        }
+
+        await CheckForUpdatesAsync(silent: true);
+    }
+
+    private async Task CheckForUpdatesAsync(bool silent)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!silent)
+            {
+                StatusText.Text = "Проверка обновлений…";
+            }
+
+            var result = await UpdateService.CheckAsync(_updateSettings.ManifestUrl!);
+            _updateSettings.LastCheckUtc = DateTime.UtcNow;
+            _updateSettings.Save();
+
+            if (!result.Available)
+            {
+                _pendingUpdate = null;
+                UpdateButton.Content = "Проверить обновления";
+                if (!silent)
+                {
+                    StatusText.Text = result.Message;
+                }
+
+                return;
+            }
+
+            _pendingUpdate = result.Manifest;
+            UpdateButton.Content = $"Обновить до {result.Manifest!.Version}";
+            UpdateJournal($"Доступно обновление {result.Manifest.Version}");
+
+            if (!silent)
+            {
+                await OfferUpdateAsync(result.Manifest);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!silent)
+            {
+                StatusText.Text = "Ошибка проверки обновлений: " + ex.Message;
+            }
+        }
+    }
+
+    private async Task UpdateButtonAsync()
+    {
+        if (_pendingUpdate is not null)
+        {
+            await OfferUpdateAsync(_pendingUpdate);
+            return;
+        }
+
+        await CheckForUpdatesAsync(silent: false);
+        if (_pendingUpdate is not null)
+        {
+            await OfferUpdateAsync(_pendingUpdate);
+        }
+    }
+
+    private async Task OfferUpdateAsync(UpdateManifest manifest)
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        var dialog = new UpdateWindow(UpdateService.CurrentVersion, manifest);
+        var confirmed = await dialog.ShowDialog<bool>(this);
+        if (!confirmed)
+        {
+            return;
+        }
+
+        await InstallUpdateAsync(manifest);
+    }
+
+    private async Task InstallUpdateAsync(UpdateManifest manifest)
+    {
+        _updating = true;
+        UpdateButton.IsEnabled = false;
+
+        try
+        {
+            StatusText.Text = $"Загрузка обновления {manifest.Version}…";
+            Progress.Value = 0;
+
+            var progress = new Progress<double>(value =>
+            {
+                Progress.Value = Math.Clamp(value * 100, 0, 100);
+                StatusText.Text = $"Загрузка обновления {manifest.Version}: {value:P0}";
+            });
+
+            var downloaded = await UpdateService.DownloadAsync(manifest, progress);
+            Progress.Value = 100;
+            StatusText.Text = "Обновление проверено. Приложение закроется и запустится заново.";
+            UpdateJournal($"Установка обновления {manifest.Version}");
+
+            await Task.Delay(600);
+            UpdateService.ApplyUpdate(downloaded, UpdateService.ExecutablePath, Environment.ProcessId);
+            Close();
+        }
+        catch (Exception ex)
+        {
+            _updating = false;
+            UpdateButton.IsEnabled = true;
+            Progress.Value = 0;
+            StatusText.Text = "Не удалось установить обновление: " + ex.Message;
+        }
+    }
+
+    private AnonymizationSettings BuildSettings()
+    {
+        var types = new HashSet<EntityType>();
+
+        void Include(bool? selected, params EntityType[] values)
+        {
+            if (selected != true)
+            {
+                return;
+            }
+
+            foreach (var value in values)
+            {
+                types.Add(value);
+            }
+        }
+
+        Include(PersonCheck.IsChecked, EntityType.Person);
+        Include(PhoneCheck.IsChecked, EntityType.Phone);
+        Include(EmailCheck.IsChecked, EntityType.Email);
+        Include(AddressCheck.IsChecked, EntityType.Address);
+        Include(PassportCheck.IsChecked, EntityType.Passport);
+        Include(InnCheck.IsChecked, EntityType.Inn);
+        Include(OrganizationCheck.IsChecked, EntityType.Organization);
+        Include(BankCheck.IsChecked,
+            EntityType.BankCard, EntityType.BankAccount, EntityType.Bik, EntityType.Iban, EntityType.Snils);
+        Include(DatesCheckBox.IsChecked, EntityType.Date);
+
+        return new AnonymizationSettings
+        {
+            Mode = ModeBox.SelectedIndex switch
+            {
+                1 => AnonymizationMode.Mask,
+                2 => AnonymizationMode.Hash,
+                3 => AnonymizationMode.Redact,
+                _ => AnonymizationMode.Pseudonym
+            },
+            AskOnDoubt = ReviewBox.SelectedIndex == 1,
+            DoubtThreshold = 0.6,
+            EnabledTypes = types,
+            KeepKeys = new HashSet<string>(_keepKeys),
+            Manual = BuildManualSelection()
+        };
+    }
+
+    private ManualSelection? BuildManualSelection()
+    {
+        var columns = ColumnsBox.Text?.Trim();
+        var rows = RowsBox.Text?.Trim();
+        var cells = CellsBox.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(columns)
+            && string.IsNullOrWhiteSpace(rows)
+            && string.IsNullOrWhiteSpace(cells))
+        {
+            return null;
+        }
+
+        var manual = new ManualSelection
+        {
+            OnlySelected = OnlySelectedCheck.IsChecked == true,
+            Force = ForceCheck.IsChecked != false
+        };
+
+        manual.Ranges.Add(new ManualRange
+        {
+            Columns = string.IsNullOrWhiteSpace(columns) ? null : columns,
+            Rows = string.IsNullOrWhiteSpace(rows) ? null : rows,
+            Cells = string.IsNullOrWhiteSpace(cells) ? null : cells
+        });
+
+        return manual;
+    }
+
+    private async Task OpenAsync()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Выберите документ",
+            AllowMultiple = false,
+            FileTypeFilter = new[] { SupportedFiles }
+        });
+
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        _currentPath = files[0].Path.LocalPath;
+        _keepKeys.Clear();
+        _previews = Array.Empty<SheetPreview>();
+        SheetBox.ItemsSource = null;
+        PreviewGrid.Children.Clear();
+
+        FileNameText.Text = Path.GetFileName(_currentPath);
+        StatusText.Text = _currentPath;
+        Progress.Value = 0;
+        EntitiesCountText.Text = "0";
+        ReplacementsCountText.Text = "0";
+        _entityLines.Clear();
+        UpdateJournal($"Открыт: {Path.GetFileName(_currentPath)}");
+
+        DetectButton.IsEnabled = true;
+        AnonymizeButton.IsEnabled = true;
+
+        await AnalyzeAsync(true);
+    }
+
+    private async Task AnalyzeAsync(bool allowReview)
+    {
+        if (_currentPath is null)
+        {
+            return;
+        }
+
+        var path = _currentPath;
+        var settings = BuildSettings();
+
+        if (settings.EnabledTypes.Count == 0)
+        {
+            StatusText.Text = "Выберите хотя бы одну категорию для обезличивания.";
+            return;
+        }
+
+        try
+        {
+            StatusText.Text = "Анализ документа…";
+            Progress.Value = 20;
+
+            var entities = await Task.Run(() => _service.Detect(path, settings));
+            var previews = await Task.Run(() => _service.Preview(path, settings));
+
+            _entityLines.Clear();
+            foreach (var entity in entities.Take(2000))
+            {
+                _entityLines.Add($"{EntityTypeNames.Of(entity.Type),-10} {entity.Confidence,4:P0}  {entity.Value}");
+            }
+
+            _previews = previews;
+            SheetBox.ItemsSource = previews.Select(preview => preview.Name).ToList();
+            SheetBox.SelectedIndex = previews.Count > 0 ? 0 : -1;
+            RenderPreview();
+
+            EntitiesCountText.Text = entities.Count.ToString("N0");
+            ReplacementsCountText.Text = "0";
+            Progress.Value = 45;
+            StatusText.Text = $"Файл: {path} | найдено сущностей: {entities.Count:N0}";
+
+            if (allowReview && await ReviewIfNeededAsync(entities))
+            {
+                await AnalyzeAsync(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Ошибка анализа: " + ex.Message;
+            Progress.Value = 0;
+        }
+    }
+
+    private async Task<bool> ReviewIfNeededAsync(IReadOnlyList<EntityRecord> entities)
+    {
+        var settings = BuildSettings();
+        if (!settings.AskOnDoubt)
+        {
+            return false;
+        }
+
+        var doubtful = entities
+            .Where(entity => entity.Confidence < settings.DoubtThreshold)
+            .GroupBy(KeyOfRecord)
+            .Select(group => group.First())
+            .Take(100)
+            .ToList();
+
+        if (doubtful.Count == 0)
+        {
+            return false;
+        }
+
+        var dialog = new ReviewWindow(doubtful);
+        var result = await dialog.ShowDialog<ReviewResult>(this);
+        if (result is null)
+        {
+            return false;
+        }
+
+        _keepKeys = new HashSet<string>(result.KeepKeys);
+
+        foreach (var record in doubtful)
+        {
+            var type = ParseType(record.Type);
+            if (_keepKeys.Contains(EntityLinker.KeyOf(type, record.Value)))
+            {
+                _service.Rules.Keep(type, record.Value);
+            }
+            else
+            {
+                _service.Rules.Anonymize(type, record.Value);
+            }
+        }
+
+        _service.Rules.Save();
+        UpdateRulesText();
+        return true;
+    }
+
+    private void RenderPreview()
+    {
+        PreviewGrid.Children.Clear();
+        PreviewGrid.ColumnDefinitions.Clear();
+        PreviewGrid.RowDefinitions.Clear();
+
+        var index = SheetBox.SelectedIndex;
+        if (index < 0 || index >= _previews.Count)
+        {
+            return;
+        }
+
+        var preview = _previews[index];
+        if (preview.Cells.Count == 0)
+        {
+            return;
+        }
+
+        var columns = preview.Columns
+            .Where(column => !string.IsNullOrWhiteSpace(column))
+            .Take(18)
+            .ToList();
+
+        if (columns.Count == 0)
+        {
+            columns = preview.Cells
+                .Select(cell => cell.Column)
+                .Where(column => !string.IsNullOrWhiteSpace(column))
+                .Distinct(StringComparer.Ordinal)
+                .Take(18)
+                .ToList();
+        }
+
+        var rows = preview.Cells
+            .Select(cell => cell.Row)
+            .Distinct()
+            .OrderBy(row => row)
+            .Take(80)
+            .ToList();
+
+        var lookup = preview.Cells
+            .GroupBy(cell => (cell.Row, cell.Column))
+            .ToDictionary(group => group.Key, group => group.First());
+
+        PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        foreach (var _ in columns)
+        {
+            PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(160)));
+        }
+
+        PreviewGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        AddPreviewCell(0, 0, "Строка", isHeader: true, isChanged: false);
+        for (var i = 0; i < columns.Count; i++)
+        {
+            AddPreviewCell(0, i + 1, columns[i], isHeader: true, isChanged: false);
+        }
+
+        var gridRow = 1;
+        foreach (var row in rows)
+        {
+            PreviewGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            AddPreviewCell(gridRow, 0, row.ToString(), isHeader: true, isChanged: false);
+
+            for (var i = 0; i < columns.Count; i++)
+            {
+                lookup.TryGetValue((row, columns[i]), out var cell);
+                var after = cell?.After ?? string.Empty;
+                var before = cell?.Before ?? string.Empty;
+                var changed = cell?.Changed ?? false;
+
+                var text = after;
+                if (changed && !string.IsNullOrEmpty(before) && !string.Equals(before, after, StringComparison.Ordinal))
+                {
+                    text = $"{Trim(after)}\nбыло: {Trim(before)}";
+                }
+
+                AddPreviewCell(gridRow, i + 1, text, isHeader: false, isChanged: changed);
+            }
+
+            gridRow++;
+        }
+
+        var totalRows = preview.Cells.Select(cell => cell.Row).Distinct().Count();
+        if (totalRows > rows.Count)
+        {
+            PreviewGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            AddPreviewCell(gridRow, 0, "…", isHeader: false, isChanged: false);
+            AddPreviewCell(gridRow, 1, $"показаны первые {rows.Count} из {totalRows} строк", isHeader: false, isChanged: false);
+        }
+    }
+
+    private void AddPreviewCell(int row, int column, string text, bool isHeader, bool isChanged)
+    {
+        var textBlock = new TextBlock
+        {
+            Text = Trim(text),
+            FontSize = 12,
+            Foreground = isHeader ? Brushes.White : new SolidColorBrush(Color.Parse("#E6EDFA")),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 230
+        };
+
+        if (!isHeader && !isChanged)
+        {
+            textBlock.Foreground = MutedForeground;
+        }
+
+        var border = new Border
+        {
+            Child = textBlock,
+            Padding = new Thickness(6, 4),
+            BorderBrush = CellBorder,
+            BorderThickness = new Thickness(1),
+            Background = isHeader
+                ? HeaderBackground
+                : isChanged ? ChangedBackground : Brushes.Transparent
+        };
+
+        if (isChanged)
+        {
+            border.BorderBrush = ChangedBorder;
+        }
+
+        if (isHeader)
+        {
+            textBlock.FontWeight = FontWeight.SemiBold;
+        }
+
+        Grid.SetRow(border, row);
+        Grid.SetColumn(border, column);
+        PreviewGrid.Children.Add(border);
+    }
+
+    private static string Trim(string text)
+    {
+        var normalized = text.Replace("\r", " ").Replace("\n", " ");
+        return normalized.Length <= 140 ? normalized : normalized[..140] + "…";
+    }
+
+    private async Task AnonymizeAsync()
+    {
+        if (_currentPath is null)
+        {
+            StatusText.Text = "Сначала выберите файл.";
+            return;
+        }
+
+        var settings = BuildSettings();
+        if (settings.EnabledTypes.Count == 0)
+        {
+            StatusText.Text = "Выберите хотя бы одну категорию для обезличивания.";
+            return;
+        }
+
+        var source = _currentPath;
+        var extension = Path.GetExtension(source);
+        var suggested = Path.GetFileNameWithoutExtension(source) + ".anonymized" + extension;
+
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Сохранить анонимизированную копию",
+            SuggestedFileName = suggested,
+            DefaultExtension = extension.TrimStart('.'),
+            ShowOverwritePrompt = true,
+            FileTypeChoices = new[] { SupportedFiles }
+        });
+
+        if (file is null)
+        {
+            return;
+        }
+
+        var output = file.Path.LocalPath;
+
+        if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase))
+        {
+            StatusText.Text = "Нельзя сохранять поверх исходного файла. Выберите другое имя.";
+            return;
+        }
+
+        try
+        {
+            StatusText.Text = "Анонимизация…";
+            Progress.Value = 70;
+
+            var result = await Task.Run(() => _service.AnonymizeFile(source, output, settings));
+
+            try
+            {
+                DocumentService.SaveRestoreMap(result);
+                MapText.Text = "Карта замен: " + RestoreMap.PathFor(result.OutputPath);
+            }
+            catch (Exception ex)
+            {
+                MapText.Text = "Не удалось сохранить карту замен: " + ex.Message;
+            }
+
+            var project = new AnonymizationProject
+            {
+                SourcePath = source,
+                Mapping = new Dictionary<string, string>(result.Mapping),
+                Entities = result.Entities.ToList()
+            };
+            project.ApplySettings(settings);
+
+            try
+            {
+                project.Save(result.OutputPath + ".project.json");
+            }
+            catch
+            {
+                // Словарь замен — вспомогательный файл; ошибка записи не должна ломать результат.
+            }
+
+            ReplacementsCountText.Text = result.Mapping.Count.ToString("N0");
+            EntitiesCountText.Text = result.Entities.Count.ToString("N0");
+            Progress.Value = 100;
+            StatusText.Text = $"Готово: {result.OutputPath} | уникальных замен: {result.Mapping.Count:N0}";
+            UpdateJournal($"Готово: {Path.GetFileName(result.OutputPath)}");
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Ошибка анонимизации: " + ex.Message;
+            Progress.Value = 0;
+        }
+    }
+
+    private async Task RestoreAsync()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Выберите изменённую копию документа",
+            AllowMultiple = false,
+            FileTypeFilter = new[] { SupportedFiles }
+        });
+
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        var input = files[0].Path.LocalPath;
+        var mapPath = RestoreMap.FindNear(input);
+
+        if (mapPath is null)
+        {
+            var maps = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Выберите карту замен (*.anonmap.json)",
+                AllowMultiple = false,
+                FileTypeFilter = new[]
+                {
+                    new FilePickerFileType("Карта замен") { Patterns = new[] { "*.anonmap.json", "*.json" } }
+                }
+            });
+
+            if (maps.Count == 0)
+            {
+                StatusText.Text = "Карта замен не найдена. Без неё восстановление невозможно.";
+                return;
+            }
+
+            mapPath = maps[0].Path.LocalPath;
+        }
+
+        var extension = Path.GetExtension(input);
+        var suggested = Path.GetFileNameWithoutExtension(input) + ".restored" + extension;
+
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Сохранить восстановленную копию",
+            SuggestedFileName = suggested,
+            DefaultExtension = extension.TrimStart('.'),
+            ShowOverwritePrompt = true,
+            FileTypeChoices = new[] { SupportedFiles }
+        });
+
+        if (file is null)
+        {
+            return;
+        }
+
+        var output = file.Path.LocalPath;
+        if (string.Equals(Path.GetFullPath(input), Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase))
+        {
+            StatusText.Text = "Нельзя сохранять поверх изменённого файла. Выберите другое имя.";
+            return;
+        }
+
+        try
+        {
+            StatusText.Text = "Восстановление исходных значений…";
+            Progress.Value = 60;
+
+            var map = RestoreMap.Load(mapPath);
+            await Task.Run(() => _service.RestoreFile(input, output, map));
+
+            Progress.Value = 100;
+            StatusText.Text = $"Исходные данные восстановлены: {output} | замен: {map.Replacements.Count:N0}";
+            UpdateJournal($"Восстановлено: {Path.GetFileName(output)}");
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Ошибка восстановления: " + ex.Message;
+            Progress.Value = 0;
+        }
+    }
+
+    private void UpdateJournal(string message)
+    {
+        _journalLines.Insert(0, $"{DateTime.Now:HH:mm} — {message}");
+        while (_journalLines.Count > 30)
+        {
+            _journalLines.RemoveAt(_journalLines.Count - 1);
+        }
+    }
+
+    private void UpdateRulesText()
+    {
+        var count = _service.Rules.KeepValues.Count
+            + _service.Rules.AnonymizeValues.Count
+            + _service.Rules.KeepTypes.Count;
+
+        RulesText.Text = $"Правил: {count}\nОставить: {_service.Rules.KeepValues.Count}\nОбезличить: {_service.Rules.AnonymizeValues.Count}";
+    }
+
+    private static string KeyOfRecord(EntityRecord record) =>
+        EntityLinker.KeyOf(ParseType(record.Type), record.Value);
+
+    private static EntityType ParseType(string type) =>
+        Enum.TryParse<EntityType>(type, true, out var parsed) ? parsed : EntityType.Custom;
+}

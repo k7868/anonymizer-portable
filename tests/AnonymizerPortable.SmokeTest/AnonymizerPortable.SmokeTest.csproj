@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>AnonymizerPortable.SmokeTest</RootNamespace>
+    <AssemblyName>AnonymizerPortable.SmokeTest</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AnonymizerPortable.Core\AnonymizerPortable.Core.csproj" />
+    <ProjectReference Include="..\..\src\AnonymizerPortable.Documents\AnonymizerPortable.Documents.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.1.1" />
+  </ItemGroup>
+</Project>
