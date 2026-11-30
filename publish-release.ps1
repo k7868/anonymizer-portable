@@ -46,16 +46,59 @@ Write-Host "SHA-256:  $hash"
 Write-Host "Download: $downloadUrl"
 
 if (-not $NoGitHub) {
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        throw "GitHub CLI (gh) not found. Install it from https://cli.github.com/ and run: gh auth login"
-    }
-
     $assetPath = Join-Path $root "dist/$assetName"
     Copy-Item -LiteralPath $exe -Destination $assetPath -Force
 
-    & gh release create "v$Version" $assetPath $manifestPath --repo $Repo --title "v$Version" --notes $Notes
-    if ($LASTEXITCODE -ne 0) {
-        throw "gh release create failed"
+    $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
+    if ($gh) {
+        & $gh release create "v$Version" $assetPath $manifestPath --repo $Repo --title "v$Version" --notes $Notes
+        if ($LASTEXITCODE -ne 0) {
+            throw "gh release create failed"
+        }
+    } else {
+        Write-Host "GitHub CLI not found in PATH, using GitHub API..."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+        $token = $env:GH_TOKEN
+        if (-not $token) {
+            $hosts = Join-Path $env:APPDATA "GitHub CLI\hosts.yml"
+            if (Test-Path -LiteralPath $hosts) {
+                $match = Select-String -LiteralPath $hosts -Pattern 'oauth_token:\s*(\S+)' | Select-Object -First 1
+                if ($match) {
+                    $token = $match.Matches[0].Groups[1].Value
+                }
+            }
+        }
+
+        if (-not $token) {
+            throw "No GitHub token. Install GitHub CLI and run: gh auth login"
+        }
+
+        $headers = @{
+            Authorization = "token $token"
+            "User-Agent"  = "AnonymizerPortable-Release"
+        }
+
+        $releaseBody = [ordered]@{
+            tag_name   = "v$Version"
+            name       = "v$Version"
+            body       = $Notes
+            draft      = $false
+            prerelease = $false
+        } | ConvertTo-Json
+        $releaseBytes = [System.Text.Encoding]::UTF8.GetBytes($releaseBody)
+
+        $release = Invoke-RestMethod -Method Post `
+            -Uri "https://api.github.com/repos/$Repo/releases" `
+            -Headers $headers `
+            -ContentType "application/json; charset=utf-8" `
+            -Body $releaseBytes
+
+        $uploadUrl = $release.upload_url -replace '\{.*$', ''
+        Invoke-RestMethod -Method Post -Uri "$uploadUrl?name=$assetName" `
+            -Headers $headers -ContentType "application/octet-stream" -InFile $assetPath | Out-Null
+        Invoke-RestMethod -Method Post -Uri "$uploadUrl?name=update.json" `
+            -Headers $headers -ContentType "application/json" -InFile $manifestPath | Out-Null
     }
 
     Write-Host "Release published: https://github.com/$Repo/releases/tag/v$Version"
