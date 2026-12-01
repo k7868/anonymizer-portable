@@ -3,194 +3,98 @@
         xmlns:local="clr-namespace:AnonymizerPortable.Desktop"
         x:Class="AnonymizerPortable.Desktop.MainWindow"
         Title="Anonymizer Portable — локальная анонимизация"
-        Width="1320" Height="940"
+        Width="1360" Height="960"
         MinWidth="1080" MinHeight="760"
-        WindowStartupLocation="CenterScreen">
-
-  <Window.Background>
-    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-      <GradientStop Color="#05070D" Offset="0"/>
-      <GradientStop Color="#0A1020" Offset="0.5"/>
-      <GradientStop Color="#0B0A1A" Offset="1"/>
-    </LinearGradientBrush>
-  </Window.Background>
+        WindowStartupLocation="CenterScreen"
+        Background="#070A16">
 
   <Window.Styles>
-    <Style Selector="Border.card">
-      <Setter Property="Background" Value="#B80E1626"/>
-      <Setter Property="BorderBrush" Value="#33FFFFFF"/>
-      <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="CornerRadius" Value="18"/>
-      <Setter Property="Padding" Value="18"/>
-      <Setter Property="BoxShadow" Value="0 12 32 0 #66000000"/>
-    </Style>
-    <Style Selector="Border.glass">
-      <Setter Property="Background" Value="#990C1422"/>
-      <Setter Property="BorderBrush" Value="#26FFFFFF"/>
-      <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="CornerRadius" Value="14"/>
-      <Setter Property="BoxShadow" Value="0 8 22 0 #59000000"/>
-    </Style>
-    <Style Selector="TextBlock.h1">
-      <Setter Property="FontSize" Value="26"/>
-      <Setter Property="FontWeight" Value="Bold"/>
-      <Setter Property="Foreground" Value="#F4F7FF"/>
-    </Style>
-    <Style Selector="TextBlock.cardTitle">
-      <Setter Property="FontSize" Value="14"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Foreground" Value="#E8EEF9"/>
-    </Style>
-    <Style Selector="TextBlock.metric">
-      <Setter Property="FontSize" Value="34"/>
-      <Setter Property="FontWeight" Value="Bold"/>
-      <Setter Property="Foreground" Value="#FFFFFF"/>
-    </Style>
-    <Style Selector="TextBlock.metricSmall">
-      <Setter Property="FontSize" Value="18"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Foreground" Value="#F4F7FF"/>
-    </Style>
-    <Style Selector="TextBlock.muted">
-      <Setter Property="FontSize" Value="12"/>
-      <Setter Property="Foreground" Value="#8A96AD"/>
-    </Style>
-    <Style Selector="CheckBox">
-      <Setter Property="Foreground" Value="#D6DEEE"/>
-      <Setter Property="Margin" Value="0,4,18,4"/>
-    </Style>
-    <Style Selector="ListBox">
-      <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="BorderThickness" Value="0"/>
-    </Style>
-    <Style Selector="ListBoxItem">
-      <Setter Property="Foreground" Value="#C9D3E6"/>
-      <Setter Property="Padding" Value="8,6"/>
-    </Style>
-    <Style Selector="Button.ghost">
-      <Setter Property="Background" Value="#2E1A2A44"/>
-      <Setter Property="Foreground" Value="#DCE5F7"/>
-      <Setter Property="BorderBrush" Value="#33FFFFFF"/>
-      <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Padding" Value="14,9"/>
-      <Setter Property="CornerRadius" Value="10"/>
-    </Style>
-    <Style Selector="Button.accent">
-      <Setter Property="Foreground" Value="White"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Padding" Value="16,11"/>
-      <Setter Property="CornerRadius" Value="12"/>
-    </Style>
-    <Style Selector="TextBox">
-      <Setter Property="Background" Value="#660A1220"/>
-      <Setter Property="Foreground" Value="#E6EDFA"/>
-      <Setter Property="BorderBrush" Value="#33FFFFFF"/>
-      <Setter Property="Padding" Value="10"/>
-      <Setter Property="CornerRadius" Value="10"/>
-    </Style>
-    <Style Selector="ComboBox">
-      <Setter Property="Background" Value="#660A1220"/>
-      <Setter Property="Foreground" Value="#E6EDFA"/>
-      <Setter Property="BorderBrush" Value="#33FFFFFF"/>
-      <Setter Property="CornerRadius" Value="10"/>
+    <Style Selector="CheckBox.category">
+      <Setter Property="Margin" Value="0,2,16,2"/>
     </Style>
   </Window.Styles>
 
   <Grid>
+    <!-- Живой фон: сияние и пучки по всему окну -->
     <local:ParticleField x:Name="Particles"/>
 
-    <Grid ColumnDefinitions="270,*">
+    <Grid ColumnDefinitions="284,*">
       <!-- Боковая панель -->
-      <Border Background="#990A101C" BorderBrush="#26FFFFFF" BorderThickness="0,0,1,0">
-        <Grid RowDefinitions="Auto,*,Auto" Margin="18">
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Border Width="38" Height="38" CornerRadius="12">
-              <Border.Background>
-                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                  <GradientStop Color="#4F7CFF" Offset="0"/>
-                  <GradientStop Color="#8B5CF6" Offset="1"/>
-                </LinearGradientBrush>
-              </Border.Background>
-              <TextBlock Text="A" FontSize="20" FontWeight="Bold" Foreground="White"
+      <local:GlassBorder Margin="14,14,0,14" Padding="16" Tint="0.75" AppearOrder="0" CornerRadius="24">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Border Width="42" Height="42" CornerRadius="14" Background="{StaticResource AccentBrush}"
+                    BoxShadow="0 6 18 0 #664F8CFF">
+              <TextBlock Text="A" FontSize="21" FontWeight="Bold" Foreground="White"
                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="Anonymizer" FontSize="16" FontWeight="Bold" Foreground="#F2F6FF"/>
-              <TextBlock Text="portable" FontSize="11" Foreground="#6C7A94"/>
+              <TextBlock Text="Anonymizer" FontSize="17" FontWeight="Bold" Foreground="#F2F6FF"/>
+              <TextBlock Text="portable · локально" FontSize="11" Foreground="#7584A3"/>
             </StackPanel>
           </StackPanel>
 
-          <ScrollViewer Grid.Row="1" Margin="0,22,0,0" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="6">
-              <TextBlock Text="ВРЕМЯ" FontSize="10" Foreground="#5C6A84" Margin="8,0,0,6"/>
-              <Border Classes="glass" Padding="12">
+          <ScrollViewer Grid.Row="1" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="section" Text="ВРЕМЯ"/>
+              <local:GlassBorder Padding="14" Tint="0.35" HasShadow="False" CornerRadius="16" Shine="0.7">
                 <StackPanel Spacing="2">
-                  <TextBlock x:Name="ClockText" Text="--:--:--" FontSize="24" FontWeight="Bold" Foreground="#F4F7FF"/>
+                  <TextBlock x:Name="ClockText" Text="--:--:--" FontSize="26" FontWeight="Bold" Foreground="#F4F7FF"/>
                   <TextBlock x:Name="DateText" Classes="muted" Text=""/>
                   <TextBlock x:Name="CalendarTitle" Text="" FontSize="11" Foreground="#93A0B8" Margin="0,8,0,0"/>
                   <Grid x:Name="CalendarGrid" Margin="0,4,0,0"/>
                 </StackPanel>
-              </Border>
+              </local:GlassBorder>
 
-              <TextBlock Text="РАБОТА" FontSize="10" Foreground="#5C6A84" Margin="8,16,0,6"/>
-              <Border Background="#99131E33" CornerRadius="10" Padding="12,10" BorderBrush="#26FFFFFF" BorderThickness="1">
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                  <TextBlock Text="◉" Foreground="#7EA0FF"/>
-                  <TextBlock Text="Обзор" Foreground="#E8EEF9"/>
-                </StackPanel>
-              </Border>
-
-              <TextBlock Text="ПОДДЕРЖИВАЕМЫЕ ФОРМАТЫ" FontSize="10" Foreground="#5C6A84" Margin="8,16,0,6"/>
-              <Border Classes="glass" Padding="12">
+              <TextBlock Classes="section" Text="ПОДДЕРЖИВАЕМЫЕ ФОРМАТЫ"/>
+              <local:GlassBorder Padding="14" Tint="0.35" HasShadow="False" CornerRadius="16" Shine="0.7">
                 <StackPanel Spacing="4">
                   <TextBlock Text="XLSX · XLSM · XLS · XLSB" FontSize="11" Foreground="#D6DEEE"/>
                   <TextBlock Text="DOCX · ODS · PDF" FontSize="11" Foreground="#D6DEEE"/>
                   <TextBlock Text="TXT · CSV · JSON · XML · HTML" FontSize="11" Foreground="#D6DEEE"/>
                   <TextBlock Text="Макросы, сводные, срезы и дашборды сохраняются" FontSize="10"
-                             Foreground="#6C7A94" TextWrapping="Wrap"/>
+                             Foreground="#7584A3" TextWrapping="Wrap"/>
                 </StackPanel>
-              </Border>
+              </local:GlassBorder>
 
-              <TextBlock Text="ЖУРНАЛ" FontSize="10" Foreground="#5C6A84" Margin="8,16,0,6"/>
-              <Border Classes="glass" Padding="8">
-                <ListBox x:Name="JournalList" Height="130" FontSize="11"
+              <TextBlock Classes="section" Text="ЖУРНАЛ"/>
+              <local:GlassBorder Padding="8" Tint="0.35" HasShadow="False" CornerRadius="16" Shine="0.7">
+                <ListBox x:Name="JournalList" Height="120" FontSize="11"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"/>
-              </Border>
+              </local:GlassBorder>
 
-              <TextBlock Text="ПРАВИЛА" FontSize="10" Foreground="#5C6A84" Margin="8,16,0,6"/>
-              <Border Classes="glass" Padding="12">
+              <TextBlock Classes="section" Text="ПРАВИЛА"/>
+              <local:GlassBorder Padding="14" Tint="0.35" HasShadow="False" CornerRadius="16" Shine="0.7">
                 <TextBlock x:Name="RulesText" Text="Правил: 0" FontSize="11"
                            Foreground="#93A0B8" TextWrapping="Wrap"/>
-              </Border>
+              </local:GlassBorder>
             </StackPanel>
           </ScrollViewer>
 
           <StackPanel Grid.Row="2" Spacing="10" Margin="0,14,0,0">
-            <Border Classes="glass" Padding="12">
-              <StackPanel Spacing="4">
-                <TextBlock Text="● Локальный режим" FontSize="12" Foreground="#35D07F"/>
-                <TextBlock Text="Без телеметрии. Сеть — только для обновлений по HTTPS." FontSize="11"
-                           Foreground="#6C7A94" TextWrapping="Wrap"/>
-              </StackPanel>
-            </Border>
+            <StackPanel Spacing="3">
+              <TextBlock Text="● Локальный режим" FontSize="12" Foreground="#35D07F"/>
+              <TextBlock Text="Без телеметрии. Сеть — только для обновлений по HTTPS." FontSize="11"
+                         Foreground="#7584A3" TextWrapping="Wrap"/>
+            </StackPanel>
             <Button x:Name="UpdateButton" Classes="ghost" Content="Проверить обновления"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" FontSize="12"/>
             <CheckBox x:Name="AutoUpdateCheck" Content="Проверять при запуске" IsChecked="True"
                       FontSize="11" Foreground="#93A0B8"/>
-            <TextBlock x:Name="VersionText" Text="v1.4.0 · .NET 8 · Avalonia"
-                       FontSize="10" Foreground="#4F5C73"/>
+            <TextBlock x:Name="VersionText" Text="v1.5.0 · .NET 8 · Avalonia"
+                       FontSize="10" Foreground="#56627C"/>
           </StackPanel>
         </Grid>
-      </Border>
+      </local:GlassBorder>
 
       <!-- Основная область -->
       <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="28" Spacing="18">
+        <StackPanel Margin="22,22,24,22" Spacing="16">
 
           <Grid ColumnDefinitions="*,Auto">
             <StackPanel>
               <StackPanel Orientation="Horizontal" Spacing="10">
-                <TextBlock x:Name="GreetingText" FontSize="13" Foreground="#9FB4D8" Text=""/>
+                <TextBlock x:Name="GreetingText" FontSize="13" Foreground="#A9BCE0" Text="" VerticalAlignment="Center"/>
                 <Button x:Name="EditNameButton" Classes="ghost" Content="Сменить имя"
                         FontSize="10" Padding="8,3" VerticalAlignment="Center"/>
               </StackPanel>
@@ -198,40 +102,33 @@
               <TextBlock Classes="muted" Margin="0,6,0,0"
                          Text="DOCX, XLSX/XLSM, XLS/XLSB, ODS, PDF и текстовые файлы. Всё обрабатывается на этом компьютере."/>
             </StackPanel>
-            <Border Grid.Column="1" Background="#330D2419" BorderBrush="#331E4A34" BorderThickness="1"
+            <Border Grid.Column="1" Background="#2235D07F" BorderBrush="#5535D07F" BorderThickness="1"
                     CornerRadius="20" Padding="14,8" VerticalAlignment="Center">
-              <TextBlock Text="●  Без сети" FontSize="12" Foreground="#35D07F"/>
+              <TextBlock Text="●  Без сети" FontSize="12" Foreground="#5BE39A"/>
             </Border>
           </Grid>
 
-          <Grid ColumnDefinitions="1.45*,1*">
-            <Border Classes="card" Margin="0,0,9,0">
+          <Grid ColumnDefinitions="1.45*,16,1*">
+            <local:GlassBorder AppearOrder="1">
               <StackPanel Spacing="10">
                 <TextBlock Classes="cardTitle" Text="Документ"/>
                 <TextBlock x:Name="FileNameText" Classes="metricSmall" Text="Файл не выбран"
                            TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="StatusText" Classes="muted" TextWrapping="Wrap"
                            Text="Откройте документ, чтобы найти персональные данные."/>
-                <WrapPanel Margin="0,6,0,0">
+                <WrapPanel Margin="0,4,0,0">
                   <Button x:Name="OpenButton" Classes="ghost" Content="Открыть файл" Margin="0,0,8,8"/>
                   <Button x:Name="DetectButton" Classes="ghost" Content="Найти сущности" Margin="0,0,8,8"/>
                   <Button x:Name="RestoreButton" Classes="ghost" Content="Вернуть исходные данные" Margin="0,0,8,8"/>
                 </WrapPanel>
                 <Button x:Name="AnonymizeButton" Classes="accent" Content="Анонимизировать и сохранить"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,4,0,0">
-                  <Button.Background>
-                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                      <GradientStop Color="#4F7CFF" Offset="0"/>
-                      <GradientStop Color="#8B5CF6" Offset="1"/>
-                    </LinearGradientBrush>
-                  </Button.Background>
-                </Button>
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
                 <TextBlock x:Name="MapText" Classes="muted" TextWrapping="Wrap"
-                           Text="Исходник и карта замен сохраняются в локальной сессии. Верните изменённый файл — данные восстановятся автоматически, без выбора референса."/>
+                           Text="Исходник и карта замен сохраняются в локальной сессии. Верните изменённый файл — данные восстановятся автоматически."/>
               </StackPanel>
-            </Border>
+            </local:GlassBorder>
 
-            <Border Classes="card" Grid.Column="1" Margin="9,0,0,0">
+            <local:GlassBorder Grid.Column="2" AppearOrder="2">
               <StackPanel Spacing="8">
                 <TextBlock Classes="cardTitle" Text="Режим замены"/>
                 <ComboBox x:Name="ModeBox" SelectedIndex="0" HorizontalAlignment="Stretch">
@@ -246,80 +143,83 @@
                   <ComboBoxItem Content="Спрашивать при сомнениях"/>
                 </ComboBox>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="Все режимы обратимы: рядом с результатом сохраняется карта замен."/>
+                           Text="Все режимы обратимы: рядом с результатом сохраняется карта замен. Даты никогда не превращаются в токены — только сдвигаются с сохранением формата."/>
               </StackPanel>
-            </Border>
+            </local:GlassBorder>
           </Grid>
 
-          <Grid ColumnDefinitions="1.15*,1*">
-            <Border Classes="card" Margin="0,0,9,0">
+          <Grid ColumnDefinitions="1.15*,16,1*">
+            <local:GlassBorder AppearOrder="3">
               <StackPanel Spacing="8">
-                <TextBlock Classes="cardTitle" Text="Что обезличивать"/>
+                <TextBlock Classes="cardTitle" Text="Что обезличивать автоматически"/>
                 <WrapPanel>
-                  <CheckBox x:Name="PersonCheck" Content="ФИО" IsChecked="True"/>
-                  <CheckBox x:Name="PhoneCheck" Content="Телефоны" IsChecked="True"/>
-                  <CheckBox x:Name="EmailCheck" Content="E-mail" IsChecked="True"/>
-                  <CheckBox x:Name="AddressCheck" Content="Адреса улиц" IsChecked="True"/>
-                  <CheckBox x:Name="PassportCheck" Content="Паспорт" IsChecked="True"/>
-                  <CheckBox x:Name="InnCheck" Content="ИНН" IsChecked="True"/>
-                  <CheckBox x:Name="OrganizationCheck" Content="Компании" IsChecked="True"/>
-                  <CheckBox x:Name="BankCheck" Content="Банковские данные" IsChecked="True"/>
-                  <CheckBox x:Name="DatesCheckBox" Content="Даты" IsChecked="True"/>
+                  <CheckBox x:Name="PersonCheck" Classes="category" Content="ФИО" IsChecked="True"/>
+                  <CheckBox x:Name="PhoneCheck" Classes="category" Content="Телефоны" IsChecked="True"/>
+                  <CheckBox x:Name="EmailCheck" Classes="category" Content="E-mail" IsChecked="True"/>
+                  <CheckBox x:Name="AddressCheck" Classes="category" Content="Адреса улиц" IsChecked="True"/>
+                  <CheckBox x:Name="PassportCheck" Classes="category" Content="Паспорт" IsChecked="True"/>
+                  <CheckBox x:Name="InnCheck" Classes="category" Content="ИНН" IsChecked="True"/>
+                  <CheckBox x:Name="OrganizationCheck" Classes="category" Content="Компании" IsChecked="True"/>
+                  <CheckBox x:Name="BankCheck" Classes="category" Content="Банковские данные" IsChecked="True"/>
+                  <CheckBox x:Name="DatesCheckBox" Classes="category" Content="Даты" IsChecked="True"/>
                 </WrapPanel>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="Даты в ячейках Excel сдвигаются как настоящие даты — сортировка, сводные и графики продолжают работать."/>
+                           Text="Снятая галочка — категория не трогается нигде. Даты в ячейках Excel сдвигаются как настоящие даты: сортировка, сводные и графики продолжают работать."/>
               </StackPanel>
-            </Border>
+            </local:GlassBorder>
 
-            <Border Classes="card" Grid.Column="1" Margin="9,0,0,0">
+            <local:GlassBorder Grid.Column="2" AppearOrder="4">
               <StackPanel Spacing="10">
                 <TextBlock Classes="cardTitle" Text="Результат"/>
-                <Grid ColumnDefinitions="*,*">
+                <Grid ColumnDefinitions="*,*,*">
                   <StackPanel>
                     <TextBlock x:Name="EntitiesCountText" Classes="metric" Text="0"/>
                     <TextBlock Classes="muted" Text="найдено сущностей"/>
                   </StackPanel>
                   <StackPanel Grid.Column="1">
+                    <TextBlock x:Name="ChangedCellsText" Classes="metric" Text="0" Foreground="#FFE2A3"/>
+                    <TextBlock Classes="muted" Text="ячеек изменится"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
                     <TextBlock x:Name="ReplacementsCountText" Classes="metric" Text="0"/>
                     <TextBlock Classes="muted" Text="уникальных замен"/>
                   </StackPanel>
                 </Grid>
-                <ProgressBar x:Name="Progress" Minimum="0" Maximum="100" Value="0" Height="6"
-                             Foreground="#7EA0FF" Background="#332A3A5A"/>
+                <ProgressBar x:Name="Progress" Minimum="0" Maximum="100" Value="0" Height="6"/>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
                            Text="Восстановление работает даже после добавления листов и изменения строк и столбцов."/>
               </StackPanel>
-            </Border>
+            </local:GlassBorder>
           </Grid>
 
-          <!-- Крупный предпросмотр -->
-          <Border Classes="card">
+          <!-- Предпросмотр «до и после» -->
+          <local:GlassBorder AppearOrder="5">
             <StackPanel Spacing="12">
-              <Grid ColumnDefinitions="*,Auto,Auto">
+              <Grid ColumnDefinitions="*,Auto">
                 <StackPanel>
-                  <TextBlock Classes="cardTitle" Text="Предпросмотр «до и после»"/>
+                  <TextBlock Classes="cardTitle" Text="Предпросмотр «до и после» — вся таблица"/>
                   <TextBlock Classes="muted" Margin="0,4,0,0" TextWrapping="Wrap"
-                             Text="Жёлтая ячейка — значение будет заменено. Клик — выбрать, Shift+клик — диапазон, Ctrl+клик — добавить или убрать, повторный клик — снять. У каждого листа своё выделение, оно сохраняется при переключении."/>
+                             Text="Жёлтая ячейка — значение будет заменено. Клик — выбрать, Shift — диапазон, Ctrl — добавить/убрать, можно протянуть мышью. У каждого листа своё выделение."/>
                 </StackPanel>
-                <ComboBox x:Name="SheetBox" Grid.Column="1" Width="220" VerticalAlignment="Center" Margin="8,0"/>
-                <Button x:Name="RefreshPreviewButton" Grid.Column="2" Classes="ghost" Content="Обновить"/>
+                <Button x:Name="OpenPreviewWindowButton" Grid.Column="1" Classes="accent"
+                        Content="⤢  Открыть во весь экран" VerticalAlignment="Center" Margin="12,0,0,0"/>
               </Grid>
 
-              <Border Classes="glass" Padding="12">
+              <local:GlassBorder Padding="14" Tint="0.3" HasShadow="False" CornerRadius="16" Shine="0.6">
                 <StackPanel Spacing="8">
                   <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Spacing="4">
-                      <TextBlock Classes="cardTitle" Text="Что обезличивать"/>
+                      <TextBlock Classes="cardTitle" Text="Область обработки"/>
                       <ComboBox x:Name="ScopeBox" SelectedIndex="0" HorizontalAlignment="Stretch">
                         <ComboBoxItem Content="Автоматически по всей книге + выбранные ячейки"/>
-                        <ComboBoxItem Content="Только выбранные ячейки"/>
+                        <ComboBoxItem Content="Только выбранные ячейки — остальное не трогать"/>
                       </ComboBox>
                     </StackPanel>
                     <Button x:Name="ClearSelectionButton" Grid.Column="1" Classes="ghost"
                             Content="Снять выделение" VerticalAlignment="Bottom" Margin="12,0,0,0"/>
                   </Grid>
                   <TextBlock x:Name="SelectionText" Classes="muted" TextWrapping="Wrap"
-                             Text="Выбрано ячеек: 0. У каждого листа своё выделение, оно сохраняется при переключении."/>
+                             Text="Выбрано ячеек: 0."/>
                   <Expander Header="Дополнительно: диапазоны столбцов, строк и ячеек">
                     <Grid ColumnDefinitions="*,*,*" Margin="0,8,0,0">
                       <StackPanel Margin="0,0,8,0" Spacing="4">
@@ -336,33 +236,43 @@
                       </StackPanel>
                     </Grid>
                   </Expander>
-                  <TextBlock Classes="muted" TextWrapping="Wrap"
-                             Text="Режим «только выбранные» оставляет остальную книгу без изменений. Диапазоны нужны для точной настройки."/>
                 </StackPanel>
-              </Border>
+              </local:GlassBorder>
 
               <TextBlock x:Name="PreviewNoteText" Classes="muted" TextWrapping="Wrap" IsVisible="False"/>
 
               <Grid ColumnDefinitions="Auto,*,Auto">
-                <TextBlock Classes="muted" Text="До → После"/>
-                <TextBlock Grid.Column="1" Classes="muted" Text="Строки заголовков таблиц защищены от изменений" HorizontalAlignment="Center"/>
-                <TextBlock Grid.Column="2" Classes="muted" Text="Показаны первые 80 строк и 18 столбцов"/>
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <ComboBox x:Name="SheetBox" Width="220" VerticalAlignment="Center"/>
+                  <ToggleButton x:Name="ShowAfterToggle" Classes="segment" Content="После" IsChecked="True"/>
+                  <ToggleButton x:Name="ShowBeforeToggle" Classes="segment" Content="До"/>
+                  <CheckBox x:Name="OnlyChangedCheck" Content="Только изменённые строки" Margin="8,0,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button x:Name="FitWidthButton" Classes="ghost" Content="По ширине"/>
+                  <Button x:Name="FitAllButton" Classes="ghost" Content="Вписать всё"/>
+                  <Button x:Name="RefreshPreviewButton" Classes="ghost" Content="Обновить"/>
+                </StackPanel>
               </Grid>
 
-              <ScrollViewer Height="480" HorizontalScrollBarVisibility="Auto"
-                            VerticalScrollBarVisibility="Auto">
-                <Grid x:Name="PreviewGrid"/>
-              </ScrollViewer>
-            </StackPanel>
-          </Border>
+              <local:SheetGridHost x:Name="PreviewHost" Height="560"/>
 
-          <Border Classes="card">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock x:Name="PreviewHoverText" Classes="muted" Foreground="#C9D3E6"
+                           TextTrimming="CharacterEllipsis"
+                           Text="Наведите на ячейку, чтобы увидеть значение до и после."/>
+                <TextBlock x:Name="PreviewInfoText" Grid.Column="1" Classes="muted" Margin="12,0,0,0"/>
+              </Grid>
+            </StackPanel>
+          </local:GlassBorder>
+
+          <local:GlassBorder AppearOrder="6">
             <StackPanel Spacing="8">
               <TextBlock Classes="cardTitle" Text="Найденные сущности"/>
               <ListBox x:Name="EntitiesList" Height="180"
                        ScrollViewer.VerticalScrollBarVisibility="Auto"/>
             </StackPanel>
-          </Border>
+          </local:GlassBorder>
 
           <TextBlock Classes="muted" Margin="0,0,0,8"
                      Text="Все операции выполняются локально. Телеметрия и сетевые запросы отсутствуют."/>

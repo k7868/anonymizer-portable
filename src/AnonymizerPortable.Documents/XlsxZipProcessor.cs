@@ -255,7 +255,8 @@ public static class XlsxZipProcessor
     {
         settings ??= new AnonymizationSettings();
         var manual = settings.Manual;
-        var manualOnly = manual is { OnlySelected: true } && !manual.IsEmpty;
+        // «Только выбранные» с пустым выбором означает «ничего не менять», а не «обработать всё».
+        var manualOnly = manual is { OnlySelected: true };
         var datesEnabled = settings.EnabledTypes.Contains(EntityType.Date);
         var shiftDays = datesEnabled ? DefaultDateShiftDays : 0;
         var shiftedDates = new HashSet<string>(StringComparer.Ordinal);
@@ -313,7 +314,7 @@ public static class XlsxZipProcessor
 
         var forcedValues = manualOnly
             ? new Dictionary<string, string>(StringComparer.Ordinal)
-            : BuildForcedValues(worksheets, shared, forcedTransform);
+            : BuildForcedValues(worksheets, shared, forcedTransform, settings.EnabledTypes);
 
         using var outputStream = File.Create(outputPath);
         using var target = new ZipArchive(outputStream, ZipArchiveMode.Create);
@@ -389,7 +390,8 @@ public static class XlsxZipProcessor
     private static Dictionary<string, string> BuildForcedValues(
         IEnumerable<(ZipArchiveEntry Entry, XDocument Document, string Name, Dictionary<string, ColumnHint> Hints, TableInfo? Table)> worksheets,
         IReadOnlyList<string> shared,
-        Func<string, EntityType, string>? forcedTransform)
+        Func<string, EntityType, string>? forcedTransform,
+        IReadOnlySet<EntityType> enabledTypes)
     {
         var forced = new Dictionary<string, string>(StringComparer.Ordinal);
         if (forcedTransform is null)
@@ -407,7 +409,8 @@ public static class XlsxZipProcessor
                 }
 
                 var column = ColumnLetters(cell.Attribute("r")?.Value);
-                if (!worksheet.Hints.TryGetValue(column, out var hint))
+                // Автозамена по заголовку столбца только для включённых категорий.
+                if (!worksheet.Hints.TryGetValue(column, out var hint) || !enabledTypes.Contains(hint.Type))
                 {
                     continue;
                 }
@@ -548,7 +551,7 @@ public static class XlsxZipProcessor
 
             // Даты в ячейках Excel сдвигаем как настоящие даты: тип, сортировка,
             // сводные и графики остаются рабочими.
-            if (isDateCell && (datesEnabled || manualMatch))
+            if (isDateCell && (manualMatch || (!manualOnly && datesEnabled)))
             {
                 if (shiftDays != 0 && TryShiftSerial(numeric!, shiftDays, out var shifted))
                 {
@@ -594,6 +597,7 @@ public static class XlsxZipProcessor
             }
 
             if (hints.TryGetValue(column, out var columnHint)
+                && settings.EnabledTypes.Contains(columnHint.Type)
                 && row > columnHint.HeaderRow
                 && !IsPlaceholder(value)
                 && !IsHeaderLike(value)

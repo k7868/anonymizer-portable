@@ -24,13 +24,6 @@ public partial class MainWindow : Window
         }
     };
 
-    private static readonly IBrush ChangedBackground = new SolidColorBrush(Color.Parse("#3B2F10"));
-    private static readonly IBrush ChangedBorder = new SolidColorBrush(Color.Parse("#7A5C14"));
-    private static readonly IBrush SelectedBackground = new SolidColorBrush(Color.Parse("#14294A"));
-    private static readonly IBrush SelectedBorder = new SolidColorBrush(Color.Parse("#3F6FE0"));
-    private static readonly IBrush HeaderBackground = new SolidColorBrush(Color.Parse("#131E33"));
-    private static readonly IBrush CellBorder = new SolidColorBrush(Color.Parse("#1B2740"));
-    private static readonly IBrush MutedForeground = new SolidColorBrush(Color.Parse("#8A96AD"));
 
     private static readonly CultureInfo RussianCulture = new("ru-RU");
 
@@ -40,8 +33,10 @@ public partial class MainWindow : Window
     private readonly UpdateSettings _updateSettings = UpdateSettings.Load();
     private IReadOnlyList<SheetPreview> _previews = Array.Empty<SheetPreview>();
     private HashSet<string> _keepKeys = new();
-    private readonly HashSet<string> _selectedCells = new(StringComparer.OrdinalIgnoreCase);
-    private (string Sheet, string Column, int Row)? _anchorCell;
+    private readonly CellSelectionModel _selection = new();
+    private readonly DispatcherTimer _previewDebounce = new() { Interval = TimeSpan.FromMilliseconds(450) };
+    private CancellationTokenSource? _previewCts;
+    private PreviewWindow? _previewWindow;
     private string? _currentPath;
     private UpdateManifest? _pendingUpdate;
     private bool _updating;
@@ -77,6 +72,36 @@ public partial class MainWindow : Window
             RenderPreview();
             UpdateSelectionText();
         };
+
+        var view = PreviewHost.View;
+        view.Selection = _selection;
+        view.Mode = SheetViewMode.After;
+        view.HoverChanged += (_, cell) => ShowHover(cell);
+        ShowAfterToggle.Click += (_, _) => SetPreviewMode(SheetViewMode.After);
+        ShowBeforeToggle.Click += (_, _) => SetPreviewMode(SheetViewMode.Before);
+        OnlyChangedCheck.IsCheckedChanged += (_, _) =>
+        {
+            view.OnlyChangedRows = OnlyChangedCheck.IsChecked == true;
+            UpdatePreviewInfo();
+        };
+        FitWidthButton.Click += (_, _) => view.FitWidth();
+        FitAllButton.Click += (_, _) => view.FitAll();
+        OpenPreviewWindowButton.Click += (_, _) => OpenPreviewWindow();
+        OpenPreviewWindowButton.IsEnabled = false;
+
+        // Выделение общее для главного окна и окна предпросмотра. После паузы в выделении
+        // предпросмотр пересчитывается в фоне, чтобы «после» отражало именно выбранные ячейки.
+        _selection.Changed += (_, _) =>
+        {
+            UpdateSelectionText();
+            SchedulePreviewRefresh();
+        };
+        _previewDebounce.Tick += async (_, _) =>
+        {
+            _previewDebounce.Stop();
+            await RefreshPreviewAsync();
+        };
+        ScopeBox.SelectionChanged += (_, _) => SchedulePreviewRefresh();
         Opened += async (_, _) => await OnOpenedAsync();
         PointerMoved += (_, e) => Particles.SetPointer(e.GetPosition(Particles));
         PointerExited += (_, _) => Particles.SetPointer(null);
@@ -113,11 +138,19 @@ public partial class MainWindow : Window
         UpdateRulesText();
     }
 
+    /// <summary>Файл, который нужно открыть сразу после запуска (аргумент командной строки).</summary>
+    public string? StartupFile { get; init; }
+
     private async Task OnOpenedAsync()
     {
         UpdateClock();
         BuildCalendar(DateTime.Today);
         await InitializeProfileAsync();
+        if (StartupFile is not null)
+        {
+            await LoadFileAsync(StartupFile);
+        }
+
         await AutoCheckUpdatesAsync();
     }
 
@@ -469,7 +502,7 @@ public partial class MainWindow : Window
             || !string.IsNullOrWhiteSpace(cells);
         var onlySelected = ScopeBox.SelectedIndex == 1;
 
-        if (!hasRanges && _selectedCells.Count == 0 && !onlySelected)
+        if (!hasRanges && _selection.Count == 0 && !onlySelected)
         {
             return null;
         }
@@ -478,7 +511,7 @@ public partial class MainWindow : Window
         {
             OnlySelected = onlySelected,
             Force = true,
-            ExplicitCells = new HashSet<string>(_selectedCells, StringComparer.OrdinalIgnoreCase)
+            ExplicitCells = new HashSet<string>(_selection.Cells, StringComparer.OrdinalIgnoreCase)
         };
 
         if (hasRanges)
@@ -492,6 +525,41 @@ public partial class MainWindow : Window
         }
 
         return manual;
+    }
+
+    /// <summary>Открыть документ, переданный аргументом командной строки или через диалог.</summary>
+    public async Task LoadFileAsync(string path)
+    {
+        if (!File.Exists(path))
+        {
+            StatusText.Text = "Файл не найден: " + path;
+            return;
+        }
+
+        _currentPath = path;
+        _keepKeys.Clear();
+        _selection.Clear();
+        _previewDebounce.Stop();
+        _previews = Array.Empty<SheetPreview>();
+        SheetBox.ItemsSource = null;
+        PreviewHost.View.Sheet = null;
+        OpenPreviewWindowButton.IsEnabled = false;
+        _previewWindow?.Close();
+        UpdateSelectionText();
+
+        FileNameText.Text = Path.GetFileName(_currentPath);
+        StatusText.Text = _currentPath;
+        Progress.Value = 0;
+        EntitiesCountText.Text = "0";
+        ReplacementsCountText.Text = "0";
+        ChangedCellsText.Text = "0";
+        _entityLines.Clear();
+        UpdateJournal($"Открыт: {Path.GetFileName(_currentPath)}");
+
+        DetectButton.IsEnabled = true;
+        AnonymizeButton.IsEnabled = true;
+
+        await AnalyzeAsync(true);
     }
 
     private async Task OpenAsync()
@@ -508,27 +576,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _currentPath = files[0].Path.LocalPath;
-        _keepKeys.Clear();
-        _selectedCells.Clear();
-        _anchorCell = null;
-        _previews = Array.Empty<SheetPreview>();
-        SheetBox.ItemsSource = null;
-        PreviewGrid.Children.Clear();
-        UpdateSelectionText();
-
-        FileNameText.Text = Path.GetFileName(_currentPath);
-        StatusText.Text = _currentPath;
-        Progress.Value = 0;
-        EntitiesCountText.Text = "0";
-        ReplacementsCountText.Text = "0";
-        _entityLines.Clear();
-        UpdateJournal($"Открыт: {Path.GetFileName(_currentPath)}");
-
-        DetectButton.IsEnabled = true;
-        AnonymizeButton.IsEnabled = true;
-
-        await AnalyzeAsync(true);
+        await LoadFileAsync(files[0].Path.LocalPath);
     }
 
     private async Task AnalyzeAsync(bool allowReview)
@@ -561,10 +609,7 @@ public partial class MainWindow : Window
                 _entityLines.Add($"{EntityTypeNames.Of(entity.Type),-10} {entity.Confidence,4:P0}  {entity.Value}");
             }
 
-            _previews = previews;
-            SheetBox.ItemsSource = previews.Select(preview => preview.Name).ToList();
-            SheetBox.SelectedIndex = previews.Count > 0 ? 0 : -1;
-            RenderPreview();
+            ApplyPreviews(previews);
 
             EntitiesCountText.Text = entities.Count.ToString("N0");
             ReplacementsCountText.Text = "0";
@@ -630,20 +675,39 @@ public partial class MainWindow : Window
         return true;
     }
 
+    private void ApplyPreviews(IReadOnlyList<SheetPreview> previews)
+    {
+        var previousSheet = CurrentSheetName();
+        _previews = previews;
+        SheetBox.ItemsSource = previews.Select(preview => preview.Name).ToList();
+        var index = previousSheet is null
+            ? -1
+            : previews.ToList().FindIndex(p => string.Equals(p.Name, previousSheet, StringComparison.OrdinalIgnoreCase));
+        SheetBox.SelectedIndex = index >= 0 ? index : previews.Count > 0 ? 0 : -1;
+        RenderPreview();
+        UpdateChangedCount();
+        OpenPreviewWindowButton.IsEnabled = previews.Count > 0;
+        _previewWindow?.UpdatePreviews(previews);
+    }
+
     private void RenderPreview()
     {
-        PreviewGrid.Children.Clear();
-        PreviewGrid.ColumnDefinitions.Clear();
-        PreviewGrid.RowDefinitions.Clear();
-
         var index = SheetBox.SelectedIndex;
-        if (index < 0 || index >= _previews.Count)
+        var preview = index >= 0 && index < _previews.Count ? _previews[index] : null;
+        var view = PreviewHost.View;
+        var sameSheet = view.Sheet is not null && preview is not null
+            && string.Equals(view.Sheet.Name, preview.Name, StringComparison.OrdinalIgnoreCase);
+        var zoom = view.Zoom;
+        var offset = view.Offset;
+
+        view.Sheet = preview;
+        if (sameSheet)
         {
-            return;
+            // Пересчёт того же листа не должен сбрасывать прокрутку и масштаб.
+            view.SetView(zoom, offset);
         }
 
-        var preview = _previews[index];
-        if (preview.Notes is { Count: > 0 })
+        if (preview?.Notes is { Count: > 0 })
         {
             PreviewNoteText.Text = string.Join("\n", preview.Notes);
             PreviewNoteText.IsVisible = true;
@@ -654,253 +718,120 @@ public partial class MainWindow : Window
             PreviewNoteText.IsVisible = false;
         }
 
-        if (preview.Cells.Count == 0)
+        UpdatePreviewInfo();
+    }
+
+    private void SetPreviewMode(SheetViewMode mode)
+    {
+        PreviewHost.View.Mode = mode;
+        ShowAfterToggle.IsChecked = mode == SheetViewMode.After;
+        ShowBeforeToggle.IsChecked = mode == SheetViewMode.Before;
+    }
+
+    private void ShowHover(PreviewCell? cell)
+    {
+        if (cell is null)
+        {
+            PreviewHoverText.Text = "Наведите на ячейку, чтобы увидеть значение до и после.";
+            return;
+        }
+
+        PreviewHoverText.Text = cell.Changed
+            ? $"{cell.Address}:  {Trim(cell.Before)}  →  {Trim(cell.After)}"
+            : $"{cell.Address}:  {Trim(cell.After)}  (без изменений)";
+    }
+
+    private void UpdatePreviewInfo()
+    {
+        var view = PreviewHost.View;
+        PreviewInfoText.Text = view.Sheet is null
+            ? string.Empty
+            : $"{view.RowCount:N0} стр. × {view.ColumnCount:N0} столб. · {view.Zoom:P0}";
+    }
+
+    private void UpdateChangedCount()
+    {
+        var changed = _previews.Sum(preview => preview.Cells.Count(cell => cell.Changed));
+        ChangedCellsText.Text = changed.ToString("N0");
+    }
+
+    private void SchedulePreviewRefresh()
+    {
+        if (_currentPath is null || _previews.Count == 0)
         {
             return;
         }
 
-        var columns = preview.Columns
-            .Where(column => !string.IsNullOrWhiteSpace(column))
-            .Take(18)
-            .ToList();
-
-        if (columns.Count == 0)
-        {
-            columns = preview.Cells
-                .Select(cell => cell.Column)
-                .Where(column => !string.IsNullOrWhiteSpace(column))
-                .Distinct(StringComparer.Ordinal)
-                .Take(18)
-                .ToList();
-        }
-
-        var rows = preview.Cells
-            .Select(cell => cell.Row)
-            .Distinct()
-            .OrderBy(row => row)
-            .Take(80)
-            .ToList();
-
-        var lookup = preview.Cells
-            .GroupBy(cell => (cell.Row, cell.Column))
-            .ToDictionary(group => group.Key, group => group.First());
-
-        PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-        foreach (var _ in columns)
-        {
-            PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(160)));
-        }
-
-        var sheetName = preview.Name;
-
-        PreviewGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-        AddPreviewCell(0, 0, "Строка", isHeader: true, isChanged: false);
-        for (var i = 0; i < columns.Count; i++)
-        {
-            AddPreviewCell(0, i + 1, columns[i], isHeader: true, isChanged: false);
-        }
-
-        var gridRow = 1;
-        foreach (var row in rows)
-        {
-            PreviewGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            AddPreviewCell(gridRow, 0, row.ToString(), isHeader: true, isChanged: false);
-
-            for (var i = 0; i < columns.Count; i++)
-            {
-                lookup.TryGetValue((row, columns[i]), out var cell);
-                var after = cell?.After ?? string.Empty;
-                var before = cell?.Before ?? string.Empty;
-                var changed = cell?.Changed ?? false;
-
-                var text = after;
-                if (changed && !string.IsNullOrEmpty(before) && !string.Equals(before, after, StringComparison.Ordinal))
-                {
-                    text = $"{Trim(after)}\nбыло: {Trim(before)}";
-                }
-
-                var address = columns[i] + row;
-                var selected = _selectedCells.Contains(ManualSelection.CellKey(sheetName, address));
-                AddPreviewCell(gridRow, i + 1, text, isHeader: false, isChanged: changed,
-                    sheetName: sheetName, address: address, isSelected: selected);
-            }
-
-            gridRow++;
-        }
-
-        var totalRows = preview.Cells.Select(cell => cell.Row).Distinct().Count();
-        if (totalRows > rows.Count)
-        {
-            PreviewGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            AddPreviewCell(gridRow, 0, "…", isHeader: false, isChanged: false);
-            AddPreviewCell(gridRow, 1, $"показаны первые {rows.Count} из {totalRows} строк", isHeader: false, isChanged: false);
-        }
+        _previewDebounce.Stop();
+        _previewDebounce.Start();
     }
 
-    private void AddPreviewCell(
-        int row,
-        int column,
-        string text,
-        bool isHeader,
-        bool isChanged,
-        string? sheetName = null,
-        string? address = null,
-        bool isSelected = false)
+    /// <summary>Фоновый пересчёт предпросмотра без диалога проверки (после смены выделения/области).</summary>
+    private async Task RefreshPreviewAsync()
     {
-        var textBlock = new TextBlock
-        {
-            Text = Trim(text),
-            FontSize = 12,
-            Foreground = isHeader ? Brushes.White : new SolidColorBrush(Color.Parse("#E6EDFA")),
-            TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 230
-        };
-
-        if (!isHeader && !isChanged)
-        {
-            textBlock.Foreground = MutedForeground;
-        }
-
-        var border = new Border
-        {
-            Child = textBlock,
-            Padding = new Thickness(6, 4),
-            BorderBrush = CellBorder,
-            BorderThickness = new Thickness(1),
-            Background = isHeader
-                ? HeaderBackground
-                : isSelected ? SelectedBackground : isChanged ? ChangedBackground : Brushes.Transparent
-        };
-
-        if (isSelected)
-        {
-            border.BorderBrush = SelectedBorder;
-            border.BorderThickness = new Thickness(2);
-        }
-        else if (isChanged)
-        {
-            border.BorderBrush = ChangedBorder;
-        }
-
-        if (isHeader)
-        {
-            textBlock.FontWeight = FontWeight.SemiBold;
-        }
-
-        if (!isHeader && sheetName is not null && address is not null)
-        {
-            var cellSheet = sheetName;
-            var cellAddress = address;
-            border.Cursor = new Cursor(StandardCursorType.Hand);
-            border.PointerPressed += (_, e) => OnCellPointerPressed(e, cellSheet, cellAddress);
-        }
-
-        Grid.SetRow(border, row);
-        Grid.SetColumn(border, column);
-        PreviewGrid.Children.Add(border);
-    }
-
-    private void OnCellPointerPressed(PointerPressedEventArgs e, string sheetName, string address)
-    {
-        var key = ManualSelection.CellKey(sheetName, address);
-        var column = new string(address.Where(char.IsLetter).ToArray());
-        var rowText = new string(address.Where(char.IsDigit).ToArray());
-        if (column.Length == 0 || !int.TryParse(rowText, out var row))
+        if (_currentPath is null)
         {
             return;
         }
 
-        var modifiers = e.KeyModifiers;
-        if (modifiers.HasFlag(KeyModifiers.Shift)
-            && _anchorCell is { } anchor
-            && string.Equals(anchor.Sheet, sheetName, StringComparison.OrdinalIgnoreCase))
+        var settings = BuildSettings();
+        if (settings.EnabledTypes.Count == 0)
         {
-            var fromColumn = ColumnIndex(anchor.Column);
-            var toColumn = ColumnIndex(column);
-            if (fromColumn > 0 && toColumn > 0)
-            {
-                var minColumn = Math.Min(fromColumn, toColumn);
-                var maxColumn = Math.Max(fromColumn, toColumn);
-                var minRow = Math.Min(anchor.Row, row);
-                var maxRow = Math.Max(anchor.Row, row);
-                for (var c = minColumn; c <= maxColumn; c++)
-                {
-                    var name = ColumnName(c);
-                    for (var r = minRow; r <= maxRow; r++)
-                    {
-                        _selectedCells.Add(ManualSelection.CellKey(sheetName, name + r));
-                    }
-                }
-            }
-        }
-        else if (modifiers.HasFlag(KeyModifiers.Control))
-        {
-            if (!_selectedCells.Remove(key))
-            {
-                _selectedCells.Add(key);
-            }
-
-            _anchorCell = (sheetName, column, row);
-        }
-        else
-        {
-            // Обычный клик меняет выделение только текущего листа.
-            var sheetKeys = _selectedCells
-                .Where(item => item.StartsWith(sheetName + "|", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (sheetKeys.Count == 1 && sheetKeys[0].Equals(key, StringComparison.OrdinalIgnoreCase))
-            {
-                _selectedCells.Remove(key);
-            }
-            else
-            {
-                foreach (var item in sheetKeys)
-                {
-                    _selectedCells.Remove(item);
-                }
-
-                _selectedCells.Add(key);
-            }
-
-            _anchorCell = (sheetName, column, row);
+            return;
         }
 
-        e.Handled = true;
-        UpdateSelectionText();
-        RenderPreview();
+        _previewCts?.Cancel();
+        var cts = _previewCts = new CancellationTokenSource();
+        var path = _currentPath;
+        try
+        {
+            var previews = await Task.Run(() => _service.Preview(path, settings), cts.Token);
+            if (cts.IsCancellationRequested || !string.Equals(path, _currentPath, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            ApplyPreviews(previews);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Ошибка обновления предпросмотра: " + ex.Message;
+        }
+    }
+
+    private void OpenPreviewWindow()
+    {
+        if (_previews.Count == 0)
+        {
+            return;
+        }
+
+        if (_previewWindow is not null)
+        {
+            _previewWindow.Activate();
+            return;
+        }
+
+        var fileName = _currentPath is null ? string.Empty : Path.GetFileName(_currentPath);
+        _previewWindow = new PreviewWindow(_previews, _selection, fileName, Math.Max(0, SheetBox.SelectedIndex), RefreshPreviewAsync);
+        _previewWindow.Closed += (_, _) =>
+        {
+            var sheet = _previewWindow?.SheetIndex ?? -1;
+            _previewWindow = null;
+            if (sheet >= 0 && sheet < _previews.Count)
+            {
+                SheetBox.SelectedIndex = sheet;
+            }
+        };
+        _previewWindow.Show(this);
     }
 
     private void ClearSelection()
     {
-        var sheetName = CurrentSheetName();
-        if (!string.IsNullOrEmpty(sheetName))
-        {
-            var keys = _selectedCells
-                .Where(item => item.StartsWith(sheetName + "|", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (keys.Count == 0)
-            {
-                return;
-            }
-
-            foreach (var key in keys)
-            {
-                _selectedCells.Remove(key);
-            }
-        }
-        else
-        {
-            if (_selectedCells.Count == 0)
-            {
-                return;
-            }
-
-            _selectedCells.Clear();
-        }
-
-        _anchorCell = null;
-        UpdateSelectionText();
-        RenderPreview();
+        _selection.ClearSheet(CurrentSheetName());
     }
 
     private void UpdateSelectionText()
@@ -911,49 +842,17 @@ public partial class MainWindow : Window
         }
 
         var sheetName = CurrentSheetName();
-        var sheetCount = string.IsNullOrEmpty(sheetName)
-            ? 0
-            : _selectedCells.Count(item =>
-                item.StartsWith(sheetName + "|", StringComparison.OrdinalIgnoreCase));
+        var sheetCount = string.IsNullOrEmpty(sheetName) ? 0 : _selection.CountOnSheet(sheetName);
 
-        SelectionText.Text = _selectedCells.Count == 0
+        SelectionText.Text = _selection.Count == 0
             ? "Выбрано ячеек: 0. У каждого листа своё выделение, оно сохраняется при переключении."
-            : $"На этом листе выбрано: {sheetCount:N0}; всего по книге: {_selectedCells.Count:N0}.";
+            : $"На этом листе выбрано: {sheetCount:N0}; всего по книге: {_selection.Count:N0}.";
     }
 
     private string? CurrentSheetName()
     {
         var index = SheetBox.SelectedIndex;
         return index >= 0 && index < _previews.Count ? _previews[index].Name : null;
-    }
-
-    private static int ColumnIndex(string letters)
-    {
-        var index = 0;
-        foreach (var ch in letters.ToUpperInvariant())
-        {
-            if (ch is < 'A' or > 'Z')
-            {
-                return 0;
-            }
-
-            index = index * 26 + (ch - 'A' + 1);
-        }
-
-        return index;
-    }
-
-    private static string ColumnName(int index)
-    {
-        var name = string.Empty;
-        while (index > 0)
-        {
-            var remainder = (index - 1) % 26;
-            name = (char)('A' + remainder) + name;
-            index = (index - 1) / 26;
-        }
-
-        return name;
     }
 
     private static string Trim(string text)
@@ -978,7 +877,7 @@ public partial class MainWindow : Window
         }
 
         if (ScopeBox.SelectedIndex == 1
-            && _selectedCells.Count == 0
+            && _selection.Count == 0
             && string.IsNullOrWhiteSpace(ColumnsBox.Text)
             && string.IsNullOrWhiteSpace(RowsBox.Text)
             && string.IsNullOrWhiteSpace(CellsBox.Text))

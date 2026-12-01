@@ -318,6 +318,77 @@ catch (Exception ex)
     failures.Add("MANUAL: исключение — " + ex.Message);
 }
 
+// 7b. Регрессия: выборочная обработка не трогает невыбранные ячейки, даты не портятся.
+try
+{
+    var regressionDates = Path.Combine(workDirectory, "regression.dates.xlsx");
+    var regressionSerial = new DateTime(2026, 1, 31).ToOADate();
+    var regressionOriginal = regressionSerial.ToString(CultureInfo.InvariantCulture);
+    CreateDateWorkbook(regressionDates, regressionSerial);
+    var originalCells = new[] { "A2", "B2", "A3", "B3", "A4", "A5" }
+        .ToDictionary(address => address, address => ReadCellValue(regressionDates, address));
+
+    // a) «Только выбранные» + одна ячейка A3: остальные ячейки, включая даты, байт в байт.
+    var onlyA3 = new ManualSelection { OnlySelected = true, Force = true };
+    onlyA3.ExplicitCells.Add(ManualSelection.CellKey("Даты", "A3"));
+    var onlyA3Path = Path.Combine(workDirectory, "regression.onlyA3.xlsx");
+    service.AnonymizeFile(regressionDates, onlyA3Path, new AnonymizationSettings { Manual = onlyA3 });
+    foreach (var (address, before) in originalCells)
+    {
+        var after = ReadCellValue(onlyA3Path, address);
+        if (address == "A3")
+        {
+            if (after == before)
+            {
+                failures.Add("REGRESSION: выбранная ячейка A3 не обработана");
+            }
+        }
+        else if (after != before)
+        {
+            failures.Add($"REGRESSION: невыбранная ячейка {address} изменилась ({before} → {after})");
+        }
+    }
+
+    // b) Категория «Даты» выключена — даты остаются как были.
+    var noDatesTypes = new AnonymizationSettings().EnabledTypes.Where(type => type != EntityType.Date).ToHashSet();
+    var noDatesPath = Path.Combine(workDirectory, "regression.nodates.xlsx");
+    service.AnonymizeFile(regressionDates, noDatesPath, new AnonymizationSettings { EnabledTypes = noDatesTypes });
+    foreach (var (address, before) in originalCells)
+    {
+        var after = ReadCellValue(noDatesPath, address);
+        if (after != before)
+        {
+            failures.Add($"REGRESSION: при выключенных датах изменилась {address} ({before} → {after})");
+        }
+    }
+
+    // c) Предпросмотр в режиме «только выбранные» помечает изменёнными только выбранные ячейки.
+    var preview = service.Preview(contactsPath, new AnonymizationSettings { Manual = new ManualSelection
+    {
+        OnlySelected = true,
+        Force = true,
+        ExplicitCells = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ManualSelection.CellKey("Контакты", "F2") }
+    } });
+    var changed = preview.SelectMany(sheet => sheet.Cells.Where(cell => cell.Changed).Select(cell => sheet.Name + "|" + cell.Address)).ToList();
+    if (changed.Count == 0 || changed.Any(key => !string.Equals(key, "Контакты|F2", StringComparison.OrdinalIgnoreCase)))
+    {
+        failures.Add("REGRESSION: превью «только выбранные» помечает лишние ячейки: " + string.Join(", ", changed.Take(10)));
+    }
+
+    // d) Пустой выбор в режиме «только выбранные» — файл без изменений.
+    var emptyPreview = service.Preview(contactsPath, new AnonymizationSettings { Manual = new ManualSelection { OnlySelected = true, Force = true } });
+    if (emptyPreview.Any(sheet => sheet.Cells.Any(cell => cell.Changed)))
+    {
+        failures.Add("REGRESSION: пустой выбор в режиме «только выбранные» всё равно меняет ячейки");
+    }
+
+    Console.WriteLine("REGRESSION: невыбранные ячейки и даты не изменяются, превью соответствует выбору");
+}
+catch (Exception ex)
+{
+    failures.Add("REGRESSION: исключение — " + ex);
+}
+
 // 8. Обратное восстановление после изменения таблицы.
 try
 {

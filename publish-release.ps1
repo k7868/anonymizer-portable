@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Version,
     [Parameter(Mandatory = $true)][string]$Repo,
     [string]$Notes = "",
+    [string]$NotesFile = "",
     [string]$Runtime = "win-x64",
     [switch]$NoBuild,
     [switch]$NoGitHub
@@ -9,6 +10,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+# Подробные release notes (markdown) можно взять из файла; $Notes остаётся короткой строкой для update.json
+$releaseNotes = $Notes
+if ($NotesFile -ne "") {
+    $releaseNotes = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $NotesFile), [System.Text.Encoding]::UTF8)
+}
 $manifestUrl = "https://github.com/$Repo/releases/latest/download/update.json"
 $dist = Join-Path $root "dist/AnonymizerPortable-$Runtime"
 $exe = Join-Path $dist "AnonymizerPortable.exe"
@@ -49,9 +56,20 @@ if (-not $NoGitHub) {
     $assetPath = Join-Path $root "dist/$assetName"
     Copy-Item -LiteralPath $exe -Destination $assetPath -Force
 
+    # Дополнительные артефакты, собранные build-portable.sh (PACKAGE=1): zip/tar.gz всех платформ и SHA256SUMS
+    $extraAssets = @(Get-ChildItem -LiteralPath (Join-Path $root "dist") -File -ErrorAction SilentlyContinue |
+        Where-Object {
+            ($_.Name -like "AnonymizerPortable-$Version-*.zip") -or
+            ($_.Name -like "AnonymizerPortable-$Version-*.tar.gz") -or
+            ($_.Name -eq "SHA256SUMS-$Version.txt")
+        } | ForEach-Object { $_.FullName })
+    if ($extraAssets.Count -gt 0) {
+        Write-Host "Extra assets: $($extraAssets.Count)"
+    }
+
     $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
     if ($gh) {
-        & $gh release create "v$Version" $assetPath $manifestPath --repo $Repo --title "v$Version" --notes $Notes
+        & $gh release create "v$Version" $assetPath $manifestPath @extraAssets --repo $Repo --title "v$Version" --notes $releaseNotes
         if ($LASTEXITCODE -ne 0) {
             throw "gh release create failed"
         }
@@ -82,7 +100,7 @@ if (-not $NoGitHub) {
         $releaseBody = [ordered]@{
             tag_name   = "v$Version"
             name       = "v$Version"
-            body       = $Notes
+            body       = $releaseNotes
             draft      = $false
             prerelease = $false
         } | ConvertTo-Json
@@ -95,10 +113,15 @@ if (-not $NoGitHub) {
             -Body $releaseBytes
 
         $uploadUrl = $release.upload_url -replace '\{.*$', ''
-        Invoke-RestMethod -Method Post -Uri "$uploadUrl?name=$assetName" `
+        Invoke-RestMethod -Method Post -Uri "${uploadUrl}?name=$assetName" `
             -Headers $headers -ContentType "application/octet-stream" -InFile $assetPath | Out-Null
-        Invoke-RestMethod -Method Post -Uri "$uploadUrl?name=update.json" `
+        Invoke-RestMethod -Method Post -Uri "${uploadUrl}?name=update.json" `
             -Headers $headers -ContentType "application/json" -InFile $manifestPath | Out-Null
+        foreach ($extra in $extraAssets) {
+            $extraName = [System.Uri]::EscapeDataString((Split-Path -Leaf $extra))
+            Invoke-RestMethod -Method Post -Uri "${uploadUrl}?name=$extraName" `
+                -Headers $headers -ContentType "application/octet-stream" -InFile $extra | Out-Null
+        }
     }
 
     Write-Host "Release published: https://github.com/$Repo/releases/tag/v$Version"

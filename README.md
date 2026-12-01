@@ -96,6 +96,30 @@ dotnet build AnonymizerPortable.sln
 ```
 
 Результат: `dist/AnonymizerPortable-win-x64/AnonymizerPortable.exe` — self-contained, без установщика.
+
+### Linux / macOS и кросс-сборка всех платформ
+
+```bash
+./build-portable.sh                       # платформа текущей машины
+./build-portable.sh linux-x64 osx-arm64   # выбранные платформы
+VERSION=1.5.0 PACKAGE=1 \
+MANIFEST_URL=https://github.com/<владелец>/anonymizer-portable/releases/latest/download/update.json \
+./build-portable.sh all                   # win-x64, linux-x64, osx-x64, osx-arm64 + архивы и SHA256SUMS
+```
+
+| Платформа | Артефакт | Запуск |
+|---|---|---|
+| Windows x64 | `AnonymizerPortable-<v>-win-x64.zip` / `.exe` | двойной клик по `AnonymizerPortable.exe` |
+| Linux x64 | `AnonymizerPortable-<v>-linux-x64.tar.gz` | `tar xzf …` → `./AnonymizerPortable` (нужны `libfontconfig1`, `libice6`, `libsm6`, X11/XWayland) |
+| macOS Intel | `AnonymizerPortable-<v>-osx-x64.tar.gz` | `Anonymizer Portable.app` |
+| macOS Apple Silicon | `AnonymizerPortable-<v>-osx-arm64.tar.gz` | `Anonymizer Portable.app` |
+
+macOS-сборки упаковываются в `.app` и подписываются **ad-hoc** (без Apple Developer ID): на macOS — системным
+`codesign`, на Linux — [`rcodesign`](https://github.com/indygreg/apple-platform-rs). Без подписи arm64-бинарник
+на Apple Silicon не запустится. Так как приложение не нотаризовано, при первом запуске: ПКМ → «Открыть»,
+либо `xattr -dr com.apple.quarantine "Anonymizer Portable.app"`.
+
+Автообновление (замена exe) работает только в Windows-сборке; в Linux/macOS новая версия скачивается вручную.
 Готовый билд уже собран в этой папке; .NET на целевой машине не требуется.
 
 ## Тесты
@@ -190,7 +214,11 @@ anonymizer restore "C:\docs\client.edited.xlsx" "C:\docs\client.clean.xlsx.anonm
 dotnet run --project tests/AnonymizerPortable.SmokeTest -c Release
 
 # 2. Публикуем новую версию (номер обязательно больше предыдущего)
-.\publish-release.ps1 -Version 1.3.2 -Repo ваш-логин/anonymizer-portable -Notes "Что нового"
+.\publish-release.ps1 -Version 1.5.0 -Repo ваш-логин/anonymizer-portable -Notes "Что нового" `
+    -NotesFile docs/release-notes/1.5.0.md   # необязательно: подробные заметки в markdown
+
+# Если перед этим выполнен PACKAGE=1 ./build-portable.sh all — архивы всех платформ
+# и SHA256SUMS из dist/ будут приложены к релизу автоматически.
 ```
 
 После этого у пользователя при следующем запуске появится кнопка обновления.

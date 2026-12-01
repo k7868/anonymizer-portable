@@ -206,6 +206,8 @@ public static class UpdateService
         IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        EnsureSelfUpdateSupported();
+
         if (!IsAllowedUrl(manifest.Url))
         {
             throw new InvalidOperationException("Недопустимый адрес загрузки обновления.");
@@ -279,6 +281,8 @@ public static class UpdateService
     /// </summary>
     public static void ApplyUpdate(string downloadedPath, string targetExePath, int processId)
     {
+        EnsureSelfUpdateSupported();
+
         var backup = targetExePath + ".previous";
         try
         {
@@ -328,6 +332,18 @@ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
         start.ArgumentList.Add(targetExePath);
 
         Process.Start(start);
+    }
+
+    /// <summary>Самообновление (замена exe через PowerShell) поддерживается только в Windows-сборке.</summary>
+    public static bool IsSelfUpdateSupported => OperatingSystem.IsWindows();
+
+    private static void EnsureSelfUpdateSupported()
+    {
+        if (!IsSelfUpdateSupported)
+        {
+            throw new PlatformNotSupportedException(
+                "Автообновление доступно только в Windows-сборке. Скачайте архив новой версии со страницы релиза.");
+        }
     }
 
     public static string ExecutablePath => Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AnonymizerPortable.exe");

@@ -12,7 +12,11 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow();
+            desktop.MainWindow = new MainWindow
+            {
+                // «Открыть с помощью…» / перетаскивание файла на exe: первый существующий файл из аргументов.
+                StartupFile = desktop.Args?.FirstOrDefault(File.Exists)
+            };
         }
 
         base.OnFrameworkInitializationCompleted();
